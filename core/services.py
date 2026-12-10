@@ -475,7 +475,100 @@ def ledger(partner: Partner, start: dt.date | None = None, end: dt.date | None =
     if end:
         qs = qs.filter(date__lte=end)
     run, rows = opening, []
+    in_total = out_total = ZERO
     for e in qs:
         run += e.amount
         rows.append({"entry": e, "balance": run})
-    return {"opening": opening, "rows": rows, "closing": run}
+        if e.amount > 0:
+            in_total += e.amount
+        else:
+            out_total -= e.amount
+    return {"opening": opening, "rows": rows, "closing": run, "in_total": in_total, "out_total": out_total}
+
+
+# ---------------------------------------------------------------- 个人主页：收益趋势与全员占比
+
+INCOME_KINDS = (AccountEntry.Kind.CONTRIBUTION, AccountEntry.Kind.DIVIDEND)
+
+
+def _month_add(year: int, month: int, delta: int) -> tuple[int, int]:
+    n = year * 12 + month - 1 + delta
+    return n // 12, n % 12 + 1
+
+
+def income_ranking(start: dt.date | None = None, end: dt.date | None = None) -> dict:
+    """全员收益排行：期间内已入账的贡献收益 + 分红收益（与账户流水口径一致，不含提取和扣款）。
+
+    在职人员全部列出；离职人员期间内有收益才列出。share 为占全员收益合计的比例。
+    """
+    qs = AccountEntry.objects.filter(kind__in=INCOME_KINDS)
+    if start:
+        qs = qs.filter(date__gte=start)
+    if end:
+        qs = qs.filter(date__lte=end)
+    sums = defaultdict(lambda: {AccountEntry.Kind.CONTRIBUTION: ZERO, AccountEntry.Kind.DIVIDEND: ZERO})
+    for pid, kind, s in qs.values_list("partner_id", "kind").annotate(s=Sum("amount")).values_list(
+            "partner_id", "kind", "s"):
+        sums[pid][kind] = s or ZERO
+    people = Partner.objects.filter(Q(active=True) | Q(id__in=list(sums))).order_by("id")
+    rows = []
+    for p in people:
+        c, d = sums[p.id][AccountEntry.Kind.CONTRIBUTION], sums[p.id][AccountEntry.Kind.DIVIDEND]
+        rows.append({"partner": p, "contribution": c, "dividend": d, "total": c + d})
+    rows.sort(key=lambda r: (-r["total"], r["partner"].id))
+    total = sum((r["total"] for r in rows), ZERO)
+    contribution = sum((r["contribution"] for r in rows), ZERO)
+    dividend = sum((r["dividend"] for r in rows), ZERO)
+    top = max([r["total"] for r in rows] + [ZERO])
+    for i, r in enumerate(rows):
+        r["rank"] = i + 1
+        if i and r["total"] == rows[i - 1]["total"]:
+            r["rank"] = rows[i - 1]["rank"]  # 并列名次
+        r["share"] = (r["total"] / total) if total > 0 else ZERO
+        r["bar"] = int(max(r["total"], ZERO) * 100 / top) if top > 0 else 0
+    return {"rows": rows, "total": total, "contribution": contribution, "dividend": dividend,
+            "average": q2(total / len(rows)) if rows else ZERO}
+
+
+def my_position(ranking: dict, partner: Partner) -> dict | None:
+    """本人在排行中的位置：名次、占比、与前一名的差距、贡献/分红各自占比。"""
+    rows = ranking["rows"]
+    idx = next((i for i, r in enumerate(rows) if r["partner"].id == partner.id), None)
+    if idx is None:
+        return None
+    me = rows[idx]
+    ahead = next((r for r in reversed(rows[:idx]) if r["total"] > me["total"]), None)
+    behind = rows[idx + 1] if idx + 1 < len(rows) else None
+
+    def part(mine, all_):
+        return (mine / all_) if all_ > 0 and mine > 0 else ZERO
+
+    return {
+        **me, "count": len(rows),
+        "gap_ahead": (ahead["total"] - me["total"]) if ahead else None,
+        "lead": (me["total"] - behind["total"]) if (behind and idx == 0) else None,
+        "contribution_share": part(me["contribution"], ranking["contribution"]),
+        "dividend_share": part(me["dividend"], ranking["dividend"]),
+        "vs_average": me["total"] - ranking["average"],
+    }
+
+
+def monthly_income(partner: Partner | None, months: int = 12, end: dt.date | None = None) -> list[dict]:
+    """最近 N 个月每月入账收益（贡献、分红）。partner=None 时返回全员人均（在职人数）。"""
+    end = end or dt.date.today()
+    y0, m0 = _month_add(end.year, end.month, -(months - 1))
+    start = dt.date(y0, m0, 1)
+    qs = AccountEntry.objects.filter(kind__in=INCOME_KINDS, date__gte=start, date__lte=end)
+    if partner is not None:
+        qs = qs.filter(partner=partner)
+    buckets = defaultdict(lambda: {AccountEntry.Kind.CONTRIBUTION: ZERO, AccountEntry.Kind.DIVIDEND: ZERO})
+    for e in qs.only("date", "kind", "amount"):
+        buckets[(e.date.year, e.date.month)][e.kind] += e.amount
+    n = 1 if partner is not None else max(1, Partner.objects.filter(active=True).count())
+    out = []
+    for i in range(months):
+        y, mth = _month_add(y0, m0, i)
+        b = buckets[(y, mth)]
+        c, d = q2(b[AccountEntry.Kind.CONTRIBUTION] / n), q2(b[AccountEntry.Kind.DIVIDEND] / n)
+        out.append({"year": y, "month": mth, "label": f"{mth}月", "contribution": c, "dividend": d, "total": c + d})
+    return out

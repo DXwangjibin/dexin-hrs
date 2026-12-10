@@ -38,10 +38,15 @@ class ParticipateTest(TestCase):
         return u
 
     def test_default_home_is_my_account(self):
-        self.client.force_login(self.gl)
+        # 关联了人员的账号，首页是“我的主页”
+        self.client.force_login(self.zs_u)
         r = self.client.get("/")
         self.assertEqual(r.status_code, 200)
-        self.assertContains(r, "我的账户")
+        self.assertContains(r, "我的主页")
+        self.assertContains(r, "我的账户流水")
+        # 未关联人员的管理员，首页直接进收益看板
+        self.client.force_login(self.gl)
+        self.assertRedirects(self.client.get("/"), reverse("home"))
 
     def test_partner_initiates_project_and_gl_approves(self):
         rule = Rule.objects.get(name="软件研发")

@@ -83,11 +83,11 @@ def project_detail_ctx(request, project):
     }
 
 
-# ---------------------------------------------------------------- 综合看板
+# ---------------------------------------------------------------- 收益看板
 
 
 class Home(LoginRequiredMixin, TemplateView):
-    """综合看板：只读汇总，不写数据，页面内不放任何跳转链接。"""
+    """收益看板：全员收益排行、本季分红预估、余额与回款，只读汇总。"""
 
     template_name = "core/home.html"
 
@@ -118,6 +118,7 @@ class Home(LoginRequiredMixin, TemplateView):
             upcoming=m.PaymentStage.objects.filter(received_date=None).select_related("project")
                      .order_by("planned_date", "id")[:6],
             settlements=m.DividendSettlement.objects.filter(reversed=False).order_by("-year", "-quarter")[:4],
+            ranking=svc.income_ranking(dt.date(year, 1, 1), today),
         )
         return ctx
 
@@ -237,7 +238,7 @@ class PartnerPage(LoginRequiredMixin, View):
         if panel and form is None:
             form = f.PartnerForm(instance=obj)
         return render(request, self.template_name, {
-            "title": "人员管理", "rows": self._rows(request), "panel": panel, "object": obj,
+            "title": "人员与账号", "rows": self._rows(request), "panel": panel, "object": obj,
             "form": form, "account_panel": account_panel,
             "filters": [
                 {"name": "identity", "label": "身份", "type": "select", "value": request.GET.get("identity", ""),
@@ -519,7 +520,7 @@ class ProjectPage(LoginRequiredMixin, View):
                 "received": sum((s.received_amount for s in stages if s.received_date), Decimal(0)),
             })
 
-        ctx = {"title": "项目管理", "rows": rows, "q": q, "panel": panel, "object": obj}
+        ctx = {"title": "项目与回款" if gl else "项目一览", "rows": rows, "q": q, "panel": panel, "object": obj}
         if panel in ("new", "edit"):
             if form is None:
                 form = f.ProjectForm(instance=obj)
@@ -713,14 +714,23 @@ class MyAccount(LoginRequiredMixin, View):
         messages.success(request, f"已申请加入 {project.code}（{role.name}），等待发起人确认")
         return back
 
+    TABS = ("overview", "projects", "ledger", "rank")
+
     def _render(self, request, panel=None, init_form=None, init_fs=None):
         p = person_of(request.user)
         panel = panel or request.GET.get("panel") or ""
         if p is None:
-            return render(request, self.template_name, {"title": "我的账户", "partner": None, "panel": ""})
+            if scope(request.user) != OWN:  # 未关联人员的管理员，首页直接进收益看板
+                return redirect("home")
+            return render(request, self.template_name, {"title": "我的主页", "partner": None, "panel": ""})
+        today = dt.date.today()
         start = _parse_date(request.GET.get("start"))
         end = _parse_date(request.GET.get("end"))
-        rep = svc.partner_report(p, dt.date(2000, 1, 1), dt.date.today())
+        tab = request.GET.get("tab") if request.GET.get("tab") in self.TABS else ""
+        if not tab:
+            tab = "ledger" if (start or end) else ("projects" if panel else "overview")
+        rep = svc.partner_report(p, dt.date(2000, 1, 1), today)
+        year_rep = svc.partner_report(p, dt.date(today.year, 1, 1), today)
         S = m.ProjectAssignment.Status
         mine = list(p.projectassignment_set.select_related("project__rule", "role").order_by("-id"))
         joined = {a.project_id for a in mine if a.status in (S.PENDING, S.CONFIRMED)}
@@ -742,11 +752,42 @@ class MyAccount(LoginRequiredMixin, View):
         my_requests = [a for a in mine if a.status in (S.PENDING, S.REJECTED, S.WITHDRAWN)]
         to_review = list(m.ProjectAssignment.objects.filter(project__initiator=p, status=S.PENDING)
                          .select_related("project", "role", "partner"))
+
+        # 收益来源（按项目，累计贡献收益）
+        sources = sorted(((prj, amt) for prj, amt in rep["by_project"].items() if amt), key=lambda x: -x[1])
+        src_max = max([abs(a) for _, a in sources] or [0]) or 1
+
+        # 近 12 个月收益趋势：本人 vs 全员人均
+        trend = svc.monthly_income(p, 12, today)
+        avg = svc.monthly_income(None, 12, today)
+        peak = max([max(t["total"], a["total"], Decimal(0)) for t, a in zip(trend, avg)] or [0]) or 1
+        for t, a in zip(trend, avg):
+            t["h_c"] = int(max(t["contribution"], 0) * 100 / peak)
+            t["h_d"] = int(max(t["dividend"], 0) * 100 / peak)
+            t["avg"] = a["total"]
+            t["h_avg"] = int(max(a["total"], 0) * 100 / peak)
+
+        # 我在全员中（激励）：本年 / 累计
+        rng = "all" if request.GET.get("range") == "all" else "year"
+        ranking = svc.income_ranking(None if rng == "all" else dt.date(today.year, 1, 1), today)
+        pos = svc.my_position(ranking, p)
+        anonymous = scope(request.user) == OWN  # 只看本人的账号：其他人匿名显示
+        for r in ranking["rows"]:
+            r["me"] = r["partner"].id == p.id
+            r["label"] = r["partner"].name if (r["me"] or not anonymous) else f"成员 {r['rank']}"
+        year_ranking = ranking if rng == "year" else svc.income_ranking(dt.date(today.year, 1, 1), today)
+        year_pos = pos if rng == "year" else svc.my_position(year_ranking, p)
+
         ctx = {
-            "title": "我的账户", "partner": p, "ledger": svc.ledger(p, start, end), "start": start, "end": end,
-            "balance": svc.balance(p), "rep": rep, "withdraw_total": sum(rep["withdrawals"].values()),
+            "title": "我的主页", "partner": p, "ledger": svc.ledger(p, start, end), "start": start, "end": end,
+            "balance": svc.balance(p), "rep": rep, "year_rep": year_rep, "year": today.year,
+            "withdraw_total": -sum(rep["withdrawals"].values()),
             "my_projects": my_projects, "open_projects": open_projects, "my_requests": my_requests,
-            "to_review": to_review, "panel": panel,
+            "to_review": to_review, "panel": panel, "tab": tab,
+            "sources": [{"project": prj, "amount": a, "bar": int(abs(a) * 100 / src_max)} for prj, a in sources[:6]],
+            "trend": trend, "ranking": ranking, "pos": pos, "range": rng, "anonymous": anonymous,
+            "year_pos": year_pos,
+            "pending_count": len(to_review) + sum(1 for a in my_requests if a.status == S.PENDING),
         }
         if panel == "initiate":
             ctx["init_form"] = init_form or f.ProjectInitiateForm()
