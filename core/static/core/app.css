@@ -1,0 +1,64 @@
+/* 德信收益分配：在 Tabler 基础上的少量定制 */
+:root {
+  --tblr-font-sans-serif: -apple-system, BlinkMacSystemFont, "PingFang SC", "Hiragino Sans GB", "Microsoft YaHei", "Segoe UI", Roboto, "Helvetica Neue", sans-serif;
+  --tblr-primary: #2f6fed;
+  --tblr-primary-rgb: 47, 111, 237;
+}
+body { font-feature-settings: "tnum"; }
+
+/* 侧边栏 */
+.navbar-vertical { background: #0f1f3d; }
+.navbar-vertical .navbar-brand { padding: 1rem 0; }
+.brand-text { line-height: 1.15; text-align: left; }
+.brand-text b { display: block; font-size: 1rem; color: #fff; letter-spacing: .5px; }
+.brand-text small { display: block; font-size: .65rem; color: rgba(255,255,255,.5); letter-spacing: 2px; font-weight: 500; }
+.nav-section { font-size: .7rem; text-transform: uppercase; letter-spacing: 1px; color: rgba(255,255,255,.4); padding: 1rem 1rem .25rem; }
+.navbar-vertical .nav-link { border-radius: 6px; margin: 1px .5rem; padding: .5rem .75rem; }
+.navbar-vertical .nav-link.active, .navbar-vertical .nav-item.active > .nav-link { background: rgba(47,111,237,.9); color: #fff !important; }
+.navbar-vertical .nav-link:hover { background: rgba(255,255,255,.06); }
+.navbar-vertical .nav-link .icon { margin-right: .6rem; opacity: .85; }
+.sidebar-user { border-top: 1px solid rgba(255,255,255,.08); padding: .75rem 1rem; color: rgba(255,255,255,.7); font-size: .85rem; }
+
+/* 页头 */
+.page-header { margin-bottom: .5rem; }
+.page-pretitle { color: var(--tblr-secondary); }
+
+/* 金额 */
+.num, td.num, th.num { text-align: right !important; font-variant-numeric: tabular-nums; white-space: nowrap; }
+.amt-neg { color: var(--tblr-danger, #d63939); font-weight: 600; }
+.amt-pos { color: var(--tblr-success, #2fb344); }
+
+/* 表格 */
+.table thead th, .table th { background: var(--tblr-bg-surface-tertiary, #f6f8fb); font-weight: 600; text-transform: none; font-size: .8rem; letter-spacing: 0; color: var(--tblr-secondary); white-space: nowrap; }
+.table td { vertical-align: middle; }
+.table tbody tr.link { cursor: pointer; }
+.table tbody tr.link:hover td { background: rgba(47,111,237,.05); }
+.table tr.total-row td { font-weight: 600; background: var(--tblr-bg-surface-tertiary, #f6f8fb); }
+.table-edit td { padding: .35rem .4rem; }
+.table-edit .form-control, .table-edit .form-select { min-width: 110px; }
+.table-edit .form-check-input { margin-top: .5rem; }
+.empty { color: var(--tblr-secondary); text-align: center; padding: 2rem !important; }
+
+/* 指标卡 */
+.kpi .subheader { margin-bottom: .35rem; }
+.kpi .h1 { font-variant-numeric: tabular-nums; margin-bottom: 0; }
+.kpi-icon { width: 2.5rem; height: 2.5rem; border-radius: 10px; display: inline-flex; align-items: center; justify-content: center; }
+
+/* 表单 */
+.errorlist { color: var(--tblr-danger); list-style: none; padding: 0; margin: .25rem 0 0; font-size: .85rem; }
+.form-hint { font-size: .8rem; }
+.filter-bar .form-control, .filter-bar .form-select { width: auto; display: inline-block; }
+
+/* 登录 */
+.login-bg { background: linear-gradient(135deg, #0f1f3d 0%, #1b3f9c 100%); min-height: 100vh; }
+
+@media (max-width: 991.98px) {
+  .page-header .btn-list { margin-top: .5rem; }
+}
+@media (min-width: 992px) {
+  .navbar-vertical .navbar-brand { justify-content: flex-start !important; width: 100%; padding-left: .5rem; }
+}
+@media (max-width: 575.98px) {
+  .kpi .h1 { font-size: 1.15rem; }
+  .kpi-icon { width: 2rem; height: 2rem; }
+}
