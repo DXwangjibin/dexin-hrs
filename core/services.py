@@ -1,0 +1,307 @@
+"""分配计算引擎。
+
+口径（待用户确认的假设见 docs/rules.md）：
+- 按阶段实际到账金额分配；居间费按到账比例摊到各阶段。
+- 阶段基数 = 到账金额 × (项目基数 / 合同额)。
+- 股东池 = 阶段基数 × 股东比例，季度汇总扣除固定费用后按持股份额分红；亏损结转下季度。
+- 角色金额 = 阶段基数 × 角色比例，按项目分工的角色内占比分给合伙人。
+- “含人员工资”角色：先累计扣除项目人员工资，余额再分。
+- 社保/公积金超出公司承担基数的部分，按个人承担比例每月从账户扣除。
+"""
+from __future__ import annotations
+
+import datetime as dt
+from collections import defaultdict
+from dataclasses import dataclass, field
+from decimal import ROUND_HALF_UP, Decimal
+
+from django.conf import settings
+from django.db import transaction
+from django.db.models import Q, Sum
+
+from .models import (
+    AccountEntry,
+    DividendSettlement,
+    FixedExpense,
+    Partner,
+    PaymentStage,
+    Project,
+    ProjectSalary,
+)
+
+CENT = Decimal("0.01")
+ZERO = Decimal("0")
+
+
+def q2(x: Decimal) -> Decimal:
+    return Decimal(x).quantize(CENT, rounding=ROUND_HALF_UP)
+
+
+def split(amount: Decimal, weights: list[tuple[object, Decimal]]) -> list[tuple[object, Decimal]]:
+    """按权重拆分金额，四舍五入误差计入最后一人，保证合计不变。"""
+    total_w = sum((w for _, w in weights), ZERO)
+    if not weights or total_w == 0:
+        return []
+    out, used = [], ZERO
+    for i, (key, w) in enumerate(weights):
+        part = amount - used if i == len(weights) - 1 else q2(amount * w / total_w)
+        used += part
+        out.append((key, part))
+    return out
+
+
+def quarter_range(year: int, quarter: int) -> tuple[dt.date, dt.date]:
+    start = dt.date(year, 3 * quarter - 2, 1)
+    end = dt.date(year + 1, 1, 1) if quarter == 4 else dt.date(year, 3 * quarter + 1, 1)
+    return start, end - dt.timedelta(days=1)
+
+
+# ---------------------------------------------------------------- 阶段分配
+
+
+@dataclass
+class RoleShare:
+    role: object
+    gross: Decimal
+    salary_deduct: Decimal
+    net: Decimal
+    partners: list[tuple[Partner, Decimal]] = field(default_factory=list)
+
+
+@dataclass
+class StageBreakdown:
+    stage: PaymentStage
+    base: Decimal
+    shareholder_pool: Decimal
+    roles: list[RoleShare]
+
+
+def _role_gross(project: Project, received: Decimal, ratio: Decimal) -> Decimal:
+    if project.contract_amount == 0:
+        return ZERO
+    return q2(received * project.base_amount / project.contract_amount * ratio)
+
+
+def stage_breakdown(stage: PaymentStage) -> StageBreakdown:
+    project = stage.project
+    rule = project.rule
+    received = stage.received_amount if stage.received_date else ZERO
+    base = q2(received * project.base_amount / project.contract_amount) if project.contract_amount else ZERO
+    pool = _role_gross(project, received, rule.shareholder_ratio)
+
+    # 本阶段之前（含同日更早序号）已到账的阶段，用于工资的累计扣除
+    prior = [
+        s
+        for s in project.stages.exclude(received_date=None)
+        if (s.received_date, s.seq) < (stage.received_date, stage.seq)
+    ] if stage.received_date else []
+
+    roles = []
+    assignments = list(project.assignments.select_related("partner", "role"))
+    for role in rule.roles.all().order_by("id"):
+        gross = _role_gross(project, received, role.ratio)
+        deduct = ZERO
+        if role.includes_salary and stage.received_date:
+            salaries = ProjectSalary.objects.filter(project=project, date__lte=stage.received_date)
+            cum_salary = salaries.aggregate(s=Sum("amount"))["s"] or ZERO
+            prev_gross = sum((_role_gross(project, s.received_amount, role.ratio) for s in prior), ZERO)
+            prev_net = max(ZERO, prev_gross - cum_salary)
+            now_net = max(ZERO, prev_gross + gross - cum_salary)
+            deduct = gross - (now_net - prev_net)
+        net = gross - deduct
+        weights = [(a.partner, a.percent) for a in assignments if a.role_id == role.id]
+        roles.append(RoleShare(role, gross, deduct, net, split(net, weights)))
+    return StageBreakdown(stage, base, pool, roles)
+
+
+@transaction.atomic
+def post_stage(stage: PaymentStage) -> list[AccountEntry]:
+    """把阶段的贡献收益记入合伙人账户。
+
+    只追加不修改：按（合伙人, 角色）比较应记金额与已记金额，差额追加一条流水。
+    因此可重复执行；阶段金额或分工更正后再执行一次即自动冲正。
+    """
+    target = defaultdict(lambda: ZERO)
+    if stage.received_date:
+        for rs in stage_breakdown(stage).roles:
+            for partner, amt in rs.partners:
+                target[(partner.id, rs.role.id)] += amt
+    posted = defaultdict(lambda: ZERO)
+    for e in AccountEntry.objects.filter(stage=stage, kind=AccountEntry.Kind.CONTRIBUTION):
+        posted[(e.partner_id, e.role_id)] += e.amount
+    entries = []
+    for key in sorted(set(target) | set(posted)):
+        diff = target[key] - posted[key]
+        if diff:
+            partner_id, role_id = key
+            entries.append(AccountEntry.objects.create(
+                partner_id=partner_id, role_id=role_id, stage=stage,
+                date=stage.received_date or dt.date.today(),
+                kind=AccountEntry.Kind.CONTRIBUTION, amount=diff,
+                note=f"{stage}" + ("" if not posted[key] else " 更正差额"),
+            ))
+    return entries
+
+
+# ---------------------------------------------------------------- 季度分红
+
+
+def quarter_pool(year: int, quarter: int) -> Decimal:
+    start, end = quarter_range(year, quarter)
+    stages = PaymentStage.objects.filter(received_date__range=(start, end)).select_related("project__rule")
+    return sum((stage_breakdown(s).shareholder_pool for s in stages), ZERO)
+
+
+def quarter_expenses(year: int, quarter: int) -> Decimal:
+    start, end = quarter_range(year, quarter)
+    return FixedExpense.objects.filter(date__range=(start, end)).aggregate(s=Sum("amount"))["s"] or ZERO
+
+
+def _dividend_partners():
+    return list(
+        Partner.objects.filter(active=True, receives_dividend=True, share_ratio__gt=0)
+        .exclude(identity=Partner.Identity.STAFF)
+        .order_by("id")
+    )
+
+
+@transaction.atomic
+def settle_quarter(year: int, quarter: int) -> DividendSettlement:
+    """季度分红结算。
+
+    settings.HRS_DIVIDEND_LOSS_MODE:
+      carry    固定费用大于股东池时本季不分红，亏损结转下季度抵扣（默认）
+      negative 亏损按持股份额记为各合伙人负数分红
+    """
+    if DividendSettlement.objects.filter(year=year, quarter=quarter, reversed=False).exists():
+        raise ValueError(f"{year}Q{quarter} 已结算，如需重算请先冲正")
+    mode = settings.HRS_DIVIDEND_LOSS_MODE
+    prev = (
+        DividendSettlement.objects.filter(Q(year__lt=year) | Q(year=year, quarter__lt=quarter), reversed=False)
+        .order_by("-year", "-quarter")
+        .first()
+    )
+    carry_in = min(ZERO, prev.distributable) if (prev and mode == "carry") else ZERO
+    pool, expenses = quarter_pool(year, quarter), quarter_expenses(year, quarter)
+    distributable = pool - expenses + carry_in
+    st = DividendSettlement.objects.create(
+        year=year, quarter=quarter, pool=pool, expenses=expenses, carry_in=carry_in, distributable=distributable
+    )
+    if distributable > 0 or (distributable < 0 and mode == "negative"):
+        _, end = quarter_range(year, quarter)
+        for partner, amt in split(distributable, [(p, p.share_ratio) for p in _dividend_partners()]):
+            AccountEntry.objects.create(
+                partner=partner, date=end, kind=AccountEntry.Kind.DIVIDEND, amount=amt,
+                settlement=st, note=f"{st} 分红",
+            )
+    return st
+
+
+@transaction.atomic
+def reverse_settlement(st: DividendSettlement, date: dt.date | None = None) -> None:
+    """冲正季度分红：追加反向流水并标记已冲正，之后可重新结算。"""
+    if st.reversed:
+        raise ValueError("已冲正")
+    for e in list(st.accountentry_set.all()):
+        AccountEntry.objects.create(
+            partner=e.partner, date=date or dt.date.today(), kind=e.kind, amount=-e.amount,
+            settlement=st, note=f"{st} 分红冲正",
+        )
+    st.reversed = True
+    st.save(update_fields=["reversed"])
+
+
+# ---------------------------------------------------------------- 社保公积金
+
+
+def social_self_cost(partner: Partner) -> Decimal:
+    base = Decimal(settings.HRS_COMPANY_SOCIAL_BASE)
+    social = max(ZERO, partner.social_base - base) * Decimal(settings.HRS_SOCIAL_SELF_RATE)
+    fund = max(ZERO, partner.fund_base - base) * Decimal(settings.HRS_FUND_SELF_RATE)
+    return q2(social + fund)
+
+
+@transaction.atomic
+def post_monthly_social(year: int, month: int) -> list[AccountEntry]:
+    """按月扣除社保公积金超额个人承担部分。可重复执行，只追加差额。
+
+    公司承担的 7000 基数部分计入固定费用（人员社保公积金），这里只扣超额自担部分，不重复。
+    """
+    date = dt.date(year, month, 1)
+    out = []
+    for p in Partner.objects.filter(active=True).exclude(identity=Partner.Identity.STAFF):
+        target = -social_self_cost(p)
+        posted = AccountEntry.objects.filter(
+            partner=p, kind=AccountEntry.Kind.SOCIAL_DEDUCT, date=date
+        ).aggregate(s=Sum("amount"))["s"] or ZERO
+        if target != posted:
+            out.append(AccountEntry.objects.create(
+                partner=p, date=date, kind=AccountEntry.Kind.SOCIAL_DEDUCT, amount=target - posted,
+                note=f"{year}-{month:02d} 社保公积金超额个人承担" + (" 更正差额" if posted else ""),
+            ))
+    return out
+
+
+# ---------------------------------------------------------------- 账户与报表
+
+
+def withdraw(partner: Partner, date: dt.date, kind: str, amount: Decimal, note: str = "") -> AccountEntry:
+    """录入实际支出（工资/退出资款/报销/分红），金额填正数，记为出账。"""
+    if kind not in AccountEntry.WITHDRAW_KINDS:
+        raise ValueError("不是提取类型")
+    return AccountEntry.objects.create(partner=partner, date=date, kind=kind, amount=-abs(amount), note=note)
+
+
+def balance(partner: Partner, until: dt.date | None = None) -> Decimal:
+    qs = partner.entries.all()
+    if until:
+        qs = qs.filter(date__lte=until)
+    return qs.aggregate(s=Sum("amount"))["s"] or ZERO
+
+
+def project_report(project: Project) -> dict:
+    """项目维度：各阶段回款、股东池、各合伙人贡献收益和股东池按持股折算（未扣固定费用）。"""
+    partners = list(Partner.objects.filter(active=True).order_by("id"))
+    div_partners = _dividend_partners()
+    rows = []
+    totals = defaultdict(lambda: {"contribution": ZERO, "dividend_est": ZERO})
+    for stage in project.stages.all():
+        bd = stage_breakdown(stage)
+        contrib = defaultdict(lambda: ZERO)
+        for rs in bd.roles:
+            for p, amt in rs.partners:
+                contrib[p.id] += amt
+        est = dict((p.id, a) for p, a in split(bd.shareholder_pool, [(p, p.share_ratio) for p in div_partners]))
+        for p in partners:
+            totals[p.id]["contribution"] += contrib[p.id]
+            totals[p.id]["dividend_est"] += est.get(p.id, ZERO)
+        rows.append({"stage": stage, "breakdown": bd, "contribution": dict(contrib), "dividend_est": est})
+    per_partner = [
+        {"partner": p, **totals[p.id], "total": totals[p.id]["contribution"] + totals[p.id]["dividend_est"]}
+        for p in partners
+    ]
+    return {"project": project, "stages": rows, "partners": per_partner}
+
+
+def partner_report(partner: Partner, start: dt.date, end: dt.date) -> dict:
+    """合伙人维度：期间内各项目贡献收益、分红收益、扣款、提取、期末余额。"""
+    qs = partner.entries.filter(date__range=(start, end)).select_related("stage__project")
+    by_project = defaultdict(lambda: ZERO)
+    sums = defaultdict(lambda: ZERO)
+    for e in qs:
+        sums[e.kind] += e.amount
+        if e.kind == AccountEntry.Kind.CONTRIBUTION:
+            by_project[e.stage.project] += e.amount
+    contribution = sums[AccountEntry.Kind.CONTRIBUTION]
+    dividend = sums[AccountEntry.Kind.DIVIDEND]
+    return {
+        "partner": partner,
+        "opening": balance(partner, start - dt.timedelta(days=1)),
+        "by_project": dict(by_project),
+        "contribution": contribution,
+        "dividend": dividend,
+        "income_total": contribution + dividend,
+        "social_deduct": sums[AccountEntry.Kind.SOCIAL_DEDUCT],
+        "withdrawals": {k: sums[k] for k in AccountEntry.WITHDRAW_KINDS},
+        "closing": balance(partner, end),
+    }
