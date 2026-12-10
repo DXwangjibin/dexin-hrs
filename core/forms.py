@@ -22,13 +22,21 @@ class PartnerForm(StyledMixin, forms.ModelForm):
     class Meta:
         model = m.Partner
         fields = ["name", "identity", "share_ratio", "receives_dividend", "insured", "social_base", "fund_base",
-                  "email", "user", "active"]
+                  "email", "active"]
 
     def clean(self):
         data = super().clean()
         if data.get("identity") == m.Partner.Identity.STAFF and (data.get("share_ratio") or data.get("receives_dividend")):
             raise ValidationError("非合伙人不能持股或参与分红")
         return data
+
+
+    def save(self, commit=True):
+        obj = super().save(commit)
+        if commit and obj.user_id and not obj.active and obj.user.is_active:
+            obj.user.is_active = False  # 人员离职时同时停用登录账号
+            obj.user.save(update_fields=["is_active"])
+        return obj
 
 
 class RuleForm(forms.ModelForm):
@@ -205,7 +213,7 @@ class SystemSettingForm(forms.ModelForm):
     class Meta:
         model = m.SystemSetting
         fields = ["partner_base", "staff_base", "social_company_rate", "social_personal_rate",
-                  "fund_company_rate", "fund_personal_rate", "retain_ratio",
+                  "fund_company_rate", "fund_personal_rate", "retain_ratio", "staff_can_view_all",
                   "smtp_host", "smtp_port", "smtp_security", "smtp_user", "smtp_from", "statement_cc",
                   "statement_day"]
 

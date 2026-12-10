@@ -33,7 +33,7 @@ class ViewTest(TestCase):
         self.gl = User.objects.create_user("gl", password="x")
         self.gl.groups.add(Group.objects.create(name="GL"))
         self.viewer = User.objects.create_user("viewer", password="x")
-        self.p = Partner.objects.create(name="甲", identity="GP", share_ratio=D("1"))
+        self.p = Partner.objects.create(name="甲", identity="GP", share_ratio=D("1"), user=self.viewer)
         self.dev = Rule.objects.get(name="软件研发")
 
     def test_login_required(self):

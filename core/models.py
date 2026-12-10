@@ -23,6 +23,9 @@ class SystemSetting(models.Model):
     retain_ratio = models.DecimalField(
         "盈利季度留存比例", **RATIO, default=Decimal("0"), help_text="留存到公司账户，0 表示全额分红"
     )
+    staff_can_view_all = models.BooleanField(
+        "非合伙人可查看全部数据", default=False, help_text="不勾选时，非合伙人登录后只能看自己的账户和贡献"
+    )
 
     # 邮件（留空则使用 .env 中的 HRS_EMAIL_* 配置）
     smtp_host = models.CharField("SMTP 服务器", max_length=100, blank=True, help_text="如 smtp.exmail.qq.com")
@@ -98,6 +101,7 @@ class Partner(models.Model):
     )
     fund_base = models.DecimalField("公积金实际基数", **MONEY, null=True, blank=True, help_text="留空=公司标准基数")
     receives_dividend = models.BooleanField("参与分红", default=True, help_text="控制 LP 等是否参与季度分红")
+    must_change_password = models.BooleanField("下次登录须改密码", default=False, editable=False)
     active = models.BooleanField("在职", default=True)
 
     class Meta:
