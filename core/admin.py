@@ -5,7 +5,7 @@ from . import models as m
 
 @admin.register(m.Partner)
 class PartnerAdmin(admin.ModelAdmin):
-    list_display = ("name", "identity", "share_ratio", "receives_dividend", "social_base", "fund_base", "active")
+    list_display = ("name", "identity", "share_ratio", "receives_dividend", "insured", "social_base", "fund_base", "active")
 
 
 class RuleRoleInline(admin.TabularInline):
@@ -44,7 +44,7 @@ class ProjectAdmin(admin.ModelAdmin):
 
 @admin.register(m.FixedExpense)
 class FixedExpenseAdmin(admin.ModelAdmin):
-    list_display = ("date", "category", "amount", "note")
+    list_display = ("date", "category", "amount", "auto", "note")
     list_filter = ("category",)
 
 

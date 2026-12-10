@@ -215,21 +215,49 @@ def reverse_settlement(st: DividendSettlement, date: dt.date | None = None) -> N
 
 
 def social_self_cost(partner: Partner) -> Decimal:
-    base = Decimal(settings.HRS_COMPANY_SOCIAL_BASE)
-    social = max(ZERO, partner.social_base - base) * Decimal(settings.HRS_SOCIAL_SELF_RATE)
-    fund = max(ZERO, partner.fund_base - base) * Decimal(settings.HRS_FUND_SELF_RATE)
+    """合伙人实际基数超过公司标准基数时，超额部分个人承担的月金额。非合伙人为 0。"""
+    if not partner.is_partner or not partner.insured:
+        return ZERO
+    base = partner.company_base
+    social = max(ZERO, (partner.social_base or base) - base) * Decimal(settings.HRS_SOCIAL_SELF_RATE)
+    fund = max(ZERO, (partner.fund_base or base) - base) * Decimal(settings.HRS_FUND_SELF_RATE)
     return q2(social + fund)
+
+
+def company_social_cost(person: Partner) -> tuple[Decimal, Decimal]:
+    """公司为某人列支的月社保费、公积金（按公司标准基数）。"""
+    if not person.insured:
+        return ZERO, ZERO
+    base = person.company_base
+    return q2(base * Decimal(settings.HRS_COMPANY_SOCIAL_RATE)), q2(base * Decimal(settings.HRS_COMPANY_FUND_RATE))
+
+
+def _quarter_settled(date: dt.date) -> bool:
+    return DividendSettlement.objects.filter(year=date.year, quarter=(date.month - 1) // 3 + 1, reversed=False).exists()
 
 
 @transaction.atomic
 def post_monthly_social(year: int, month: int) -> list[AccountEntry]:
-    """按月扣除社保公积金超额个人承担部分。可重复执行，只追加差额。
+    """月度社保公积金处理（可重复执行）：
 
-    公司承担的 7000 基数部分计入固定费用（人员社保公积金），这里只扣超额自担部分，不重复。
+    1. 按在册参保人头自动生成公司列支的社保费、公积金两条固定费用（所在季度已结算则不再改动）。
+    2. 合伙人超额自担部分从个人账户扣除，只追加差额。两者口径分开，不重复。
     """
     date = dt.date(year, month, 1)
+    people = list(Partner.objects.filter(active=True))
+    if not _quarter_settled(date):
+        FixedExpense.objects.filter(date=date, auto=True).delete()
+        social = sum((company_social_cost(p)[0] for p in people), ZERO)
+        fund = sum((company_social_cost(p)[1] for p in people), ZERO)
+        n = sum(1 for p in people if p.insured)
+        for label, amt in (("社保费", social), ("公积金", fund)):
+            if amt:
+                FixedExpense.objects.create(
+                    date=date, category=FixedExpense.Category.SOCIAL, amount=amt, auto=True,
+                    note=f"{year}-{month:02d} 公司列支{label}（{n} 人，自动生成）",
+                )
     out = []
-    for p in Partner.objects.filter(active=True).exclude(identity=Partner.Identity.STAFF):
+    for p in people:
         target = -social_self_cost(p)
         posted = AccountEntry.objects.filter(
             partner=p, kind=AccountEntry.Kind.SOCIAL_DEDUCT, date=date

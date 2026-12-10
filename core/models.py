@@ -26,8 +26,11 @@ class Partner(models.Model):
     share_ratio = models.DecimalField("持股份额", **RATIO, default=0, help_text="0.2 表示 20%")
     identity = models.CharField("身份", max_length=5, choices=Identity.choices)
     email = models.EmailField("邮箱", blank=True)
-    social_base = models.DecimalField("社保缴纳基数", **MONEY, default=Decimal("7000"))
-    fund_base = models.DecimalField("公积金缴纳基数", **MONEY, default=Decimal("7000"))
+    insured = models.BooleanField("公司参保", default=True, help_text="公司为其缴纳社保公积金，按人头自动计入固定费用")
+    social_base = models.DecimalField(
+        "社保实际基数", **MONEY, null=True, blank=True, help_text="留空=公司标准基数（合伙人 7000，非合伙人 5000）"
+    )
+    fund_base = models.DecimalField("公积金实际基数", **MONEY, null=True, blank=True, help_text="留空=公司标准基数")
     receives_dividend = models.BooleanField("参与分红", default=True, help_text="控制 LP 等是否参与季度分红")
     active = models.BooleanField("在职", default=True)
 
@@ -40,6 +43,13 @@ class Partner(models.Model):
     @property
     def is_partner(self) -> bool:
         return self.identity != self.Identity.STAFF
+
+    @property
+    def company_base(self) -> Decimal:
+        """公司承担的社保公积金基数。"""
+        from django.conf import settings
+
+        return Decimal(settings.HRS_PARTNER_BASE if self.is_partner else settings.HRS_STAFF_BASE)
 
     def clean(self):
         from django.core.exceptions import ValidationError
@@ -162,6 +172,7 @@ class FixedExpense(models.Model):
     category = models.CharField("类别", max_length=10, choices=Category.choices)
     amount = models.DecimalField("金额", **MONEY)
     note = models.CharField("说明", max_length=200, blank=True)
+    auto = models.BooleanField("系统生成", default=False, editable=False)
 
     class Meta:
         verbose_name = verbose_name_plural = "固定费用"

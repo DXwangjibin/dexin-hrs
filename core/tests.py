@@ -37,17 +37,17 @@ class SampleTest(TestCase):
 
     def test_quarter_dividend_and_carry(self):
         q1 = DividendSettlement.objects.get(year=2026, quarter=1)
-        self.assertEqual(q1.distributable, D("32000.00"))
+        self.assertEqual(q1.distributable, D("18920.00"))
         divs = dict(q1.accountentry_set.values_list("partner__name", "amount"))
-        self.assertEqual(divs, {"张三": D("12800.00"), "李四": D("9600.00"), "王五": D("9600.00")})
+        self.assertEqual(divs, {"张三": D("7568.00"), "李四": D("5676.00"), "王五": D("5676.00")})
         q2 = DividendSettlement.objects.get(year=2026, quarter=2)
-        self.assertEqual(q2.distributable, D("-7000.00"))
+        self.assertEqual(q2.distributable, D("-18080.00"))
         self.assertFalse(q2.accountentry_set.exists())
-        # Q3 收到 20000 股东池，抵扣 Q2 结转亏损 7000
+        # Q3 收到 20000 股东池（样例未生成 Q3 社保费用），抵扣 Q2 结转亏损 18080
         st = PaymentStage.objects.create(project=self.p2, seq=2, planned_amount=D("40000"),
                                          received_amount=D("40000"), received_date=dt.date(2026, 8, 1))
         q3 = svc.settle_quarter(2026, 3)
-        self.assertEqual((q3.pool, q3.carry_in, q3.distributable), (D("20000.00"), D("-7000.00"), D("13000.00")))
+        self.assertEqual((q3.pool, q3.carry_in, q3.distributable), (D("20000.00"), D("-18080.00"), D("1920.00")))
         self.assertIsNotNone(st)
 
     def test_staff_gets_no_dividend_and_no_social(self):
@@ -55,9 +55,9 @@ class SampleTest(TestCase):
         self.assertEqual(svc.balance(self.xz), D("14400.00"))
 
     def test_partner_balance_and_advance(self):
-        # 张三：贡献 9000 + 分红 12800 - 社保 1080×6 - 工资 20000 = -4680（预支）
+        # 张三：贡献 9000 + 分红 7568 - 超额社保 1080×6 - 工资 20000 = -9912（预支）
         self.assertEqual(svc.social_self_cost(self.zs), D("1080.00"))
-        self.assertEqual(svc.balance(self.zs), D("-4680.00"))
+        self.assertEqual(svc.balance(self.zs), D("-9912.00"))
 
     def test_repost_is_idempotent_and_appends_correction(self):
         s = self.p1.stages.get(seq=1)
@@ -78,9 +78,9 @@ class SampleTest(TestCase):
         FixedExpense.objects.create(date=dt.date(2026, 3, 1), category="tax", amount=D("2000"))
         svc.reverse_settlement(q1, dt.date(2026, 4, 5))
         new = svc.settle_quarter(2026, 1)
-        self.assertEqual(new.distributable, D("30000.00"))
+        self.assertEqual(new.distributable, D("16920.00"))
         self.assertEqual(
-            sum(e.amount for e in self.zs.entries.filter(kind=AccountEntry.Kind.DIVIDEND)), D("12000.00")
+            sum(e.amount for e in self.zs.entries.filter(kind=AccountEntry.Kind.DIVIDEND)), D("6768.00")
         )
 
     def test_lp_switch(self):
@@ -94,8 +94,19 @@ class SampleTest(TestCase):
     def test_partner_report(self):
         r = svc.partner_report(self.ls, dt.date(2026, 1, 1), dt.date(2026, 6, 30))
         self.assertEqual(r["contribution"], D("33600.00"))
-        self.assertEqual(r["dividend"], D("9600.00"))
+        self.assertEqual(r["dividend"], D("5676.00"))
         self.assertEqual({k.code: v for k, v in r["by_project"].items()}, {"P001": D("21600.00"), "P002": D("12000.00")})
+
+    def test_company_social_auto_expense(self):
+        jan = FixedExpense.objects.filter(date=dt.date(2026, 1, 1), auto=True)
+        # 合伙人 3 人 × 7000，员工 1 人 × 5000；社保 26%，公积金 10%
+        self.assertEqual(sorted(e.amount for e in jan), [D("2600.00"), D("6760.00")])
+        self.assertEqual(svc.quarter_expenses(2026, 1), D("33080.00"))
+
+    def test_settled_quarter_social_not_regenerated(self):
+        Partner.objects.create(name="新人", identity="STAFF", receives_dividend=False)
+        svc.post_monthly_social(2026, 1)  # Q1 已结算，不改动
+        self.assertEqual(svc.quarter_expenses(2026, 1), D("33080.00"))
 
     def test_withdraw_rejects_non_withdraw_kind(self):
         with self.assertRaises(ValueError):
@@ -124,4 +135,4 @@ class NegativeModeTest(TestCase):
     def test_negative_dividend(self):
         sample.load()
         q2 = DividendSettlement.objects.get(year=2026, quarter=2)
-        self.assertEqual(sum(e.amount for e in q2.accountentry_set.all()), D("-7000.00"))
+        self.assertEqual(sum(e.amount for e in q2.accountentry_set.all()), D("-18080.00"))

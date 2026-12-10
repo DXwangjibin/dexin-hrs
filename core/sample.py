@@ -33,8 +33,8 @@ def load():
     ProjectAssignment.objects.create(project=p2, role=ops.roles.get(name="日常运维"), partner=ls)
     ProjectSalary.objects.create(project=p2, date=dt.date(2026, 2, 1), amount=D("8000"), note="运维人员工资")
 
-    FixedExpense.objects.create(date=dt.date(2026, 3, 31), category="rent", amount=D("20000"), note="Q1 房租等")
-    FixedExpense.objects.create(date=dt.date(2026, 6, 30), category="rent", amount=D("25000"), note="Q2 房租等")
+    FixedExpense.objects.create(date=dt.date(2026, 3, 31), category="rent", amount=D("5000"), note="Q1 房租等")
+    FixedExpense.objects.create(date=dt.date(2026, 6, 30), category="rent", amount=D("8000"), note="Q2 房租等")
 
     for s in (s11, s21, s12):
         svc.post_stage(s)
