@@ -1,0 +1,96 @@
+"""Excel 导出。"""
+from io import BytesIO
+from urllib.parse import quote
+
+from django.http import HttpResponse
+from openpyxl import Workbook
+from openpyxl.styles import Alignment, Font, PatternFill
+from openpyxl.utils import get_column_letter
+
+HEAD = Font(bold=True)
+FILL = PatternFill("solid", fgColor="EEF2F7")
+MONEY = "#,##0.00"
+
+
+def _sheet(ws, title, headers, rows):
+    ws.title = title[:31]
+    ws.append(headers)
+    for c in ws[1]:
+        c.font, c.fill, c.alignment = HEAD, FILL, Alignment(horizontal="center")
+    for r in rows:
+        ws.append([float(v) if hasattr(v, "quantize") else v for v in r])
+    for row in ws.iter_rows(min_row=2):
+        for c in row:
+            if isinstance(c.value, float):
+                c.number_format = MONEY
+    for i, h in enumerate(headers, 1):
+        ws.column_dimensions[get_column_letter(i)].width = max(12, len(str(h)) * 2 + 2)
+    ws.freeze_panes = "B2"
+
+
+def response(wb, filename):
+    buf = BytesIO()
+    wb.save(buf)
+    resp = HttpResponse(buf.getvalue(),
+                        content_type="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet")
+    resp["Content-Disposition"] = f"attachment; filename*=UTF-8''{quote(filename)}"
+    return resp
+
+
+def projects_workbook(data):
+    wb = Workbook()
+    people = data["people"]
+    headers = ["项目编号", "项目名称", "业务类型", "合同额", "居间费", "已到账"]
+    for p in people:
+        headers += [f"{p}-贡献收益", f"{p}-分红收益(参考)", f"{p}-合计"]
+    rows = []
+    for r in data["rows"]:
+        prj = r["project"]
+        row = [prj.code, prj.name, str(prj.rule), prj.contract_amount, prj.intermediary_fee, r["received"]]
+        for c in r["cells"]:
+            row += [c["contribution"], c["dividend_est"], c["total"]]
+        rows.append(row)
+    _sheet(wb.active, "项目汇总", headers, rows)
+
+    ws = wb.create_sheet()
+    rows = []
+    from .services import project_report
+    for r in data["rows"]:
+        rep = project_report(r["project"])
+        for s in rep["stages"]:
+            st, bd = s["stage"], s["breakdown"]
+            for rs in bd.roles:
+                for p, amt in rs.partners:
+                    rows.append([r["project"].code, f"第{st.seq}期 {st.name}", st.received_date, st.received_amount,
+                                 bd.base, rs.role.name, rs.gross, rs.salary_deduct, str(p), amt])
+    _sheet(ws, "阶段明细", ["项目编号", "阶段", "到账日期", "到账金额", "分配基数", "角色", "角色金额", "扣工资",
+                          "贡献人", "贡献收益"], rows)
+    return wb
+
+
+def partners_workbook(data):
+    wb = Workbook()
+    projects = data["projects"]
+    headers = ["姓名", "身份", "期初余额"] + [f"{p.code} 贡献" for p in projects] + [
+        "贡献收益合计", "分红收益", "收益合计", "社保公积金扣款", "提取-工资", "提取-退出资款", "提取-报销",
+        "提取-分红", "期末余额"]
+    rows = []
+    from .models import AccountEntry as A
+    for r in data["rows"]:
+        w = r["withdrawals"]
+        rows.append([str(r["partner"]), r["partner"].get_identity_display(), r["opening"], *r["project_cells"],
+                     r["contribution"], r["dividend"], r["income_total"], r["social_deduct"],
+                     w[A.Kind.PAY_SALARY], w[A.Kind.PAY_EXIT], w[A.Kind.PAY_REIMBURSE], w[A.Kind.PAY_DIVIDEND],
+                     r["closing"]])
+    _sheet(wb.active, f"{data['start']}至{data['end']}", headers, rows)
+    return wb
+
+
+def ledger_workbook(partner, led):
+    wb = Workbook()
+    rows = [["", "期初余额", "", "", led["opening"]]]
+    for r in led["rows"]:
+        e = r["entry"]
+        rows.append([e.date, e.get_kind_display(), e.note, e.amount, r["balance"]])
+    _sheet(wb.active, f"{partner}账户流水", ["日期", "类型", "说明", "金额", "余额"], rows)
+    return wb

@@ -1,0 +1,10 @@
+{% extends "core/base.html" %}
+{% block content %}
+<h1>首页</h1>
+<div class="stats">
+  <div class="stat">在职人员<b>{{ partners }}</b></div>
+  <div class="stat">项目数<b>{{ projects }}</b></div>
+  <div class="stat">累计到账<b>{{ received }}</b></div>
+  <div class="stat">公司账户余额<b {% if company_balance < 0 %}class="neg"{% endif %}>{{ company_balance }}</b></div>
+</div>
+{% endblock %}

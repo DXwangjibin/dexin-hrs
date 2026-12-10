@@ -1,0 +1,202 @@
+from decimal import Decimal
+
+from django import forms
+from django.core.exceptions import ValidationError
+from django.forms import inlineformset_factory
+
+from . import models as m
+from .services import quarter_settled
+
+
+
+class StyledMixin:
+    def __init__(self, *args, **kwargs):
+        super().__init__(*args, **kwargs)
+        for f in self.fields.values():
+            if isinstance(f.widget, forms.DateInput):
+                f.widget = forms.DateInput(attrs={"type": "date"}, format="%Y-%m-%d")
+                f.input_formats = ["%Y-%m-%d"]
+
+
+class PartnerForm(StyledMixin, forms.ModelForm):
+    class Meta:
+        model = m.Partner
+        fields = ["name", "identity", "share_ratio", "receives_dividend", "insured", "social_base", "fund_base",
+                  "email", "user", "active"]
+
+    def clean(self):
+        data = super().clean()
+        if data.get("identity") == m.Partner.Identity.STAFF and (data.get("share_ratio") or data.get("receives_dividend")):
+            raise ValidationError("非合伙人不能持股或参与分红")
+        return data
+
+
+class RuleForm(forms.ModelForm):
+    class Meta:
+        model = m.Rule
+        fields = ["name", "deduct_intermediary", "shareholder_ratio"]
+
+
+class BaseRoleFormSet(forms.BaseInlineFormSet):
+    def clean(self):
+        super().clean()
+        if any(self.errors):
+            return
+        total = sum(
+            (f.cleaned_data["ratio"] for f in self.forms if f.cleaned_data and not f.cleaned_data.get("DELETE")),
+            Decimal(0),
+        )
+        share = self.instance.shareholder_ratio or Decimal(0)
+        if total + share != 1:
+            raise ValidationError(f"股东比例 {share} + 角色比例合计 {total} 应等于 1")
+
+
+RoleFormSet = inlineformset_factory(
+    m.Rule, m.RuleRole, formset=BaseRoleFormSet, fields=["name", "ratio", "includes_salary"], extra=1
+)
+
+
+class ProjectForm(StyledMixin, forms.ModelForm):
+    class Meta:
+        model = m.Project
+        fields = ["code", "name", "rule", "contract_amount", "intermediary_fee", "sign_date"]
+
+    def clean(self):
+        data = super().clean()
+        if data.get("intermediary_fee") and data.get("contract_amount") is not None:
+            if data["intermediary_fee"] > data["contract_amount"]:
+                raise ValidationError("居间费不能大于合同额")
+        return data
+
+
+class StageForm(StyledMixin, forms.ModelForm):
+    class Meta:
+        model = m.PaymentStage
+        fields = ["seq", "name", "planned_amount", "planned_date", "received_amount", "received_date"]
+
+    def clean(self):
+        data = super().clean()
+        if data.get("received_amount") and not data.get("received_date"):
+            raise ValidationError("填写了到账金额，请填写到账日期")
+        if data.get("received_date") and not data.get("received_amount"):
+            raise ValidationError("填写了到账日期，请填写到账金额")
+        return data
+
+
+class BaseStageFormSet(forms.BaseInlineFormSet):
+    def clean(self):
+        super().clean()
+        if any(self.errors):
+            return
+        live = [f for f in self.forms if f.cleaned_data and not f.cleaned_data.get("DELETE")]
+        for f in self.forms:
+            if f.cleaned_data.get("DELETE") and f.instance.pk and f.instance.accountentry_set.exists():
+                raise ValidationError(f"第{f.instance.seq}期已有过账记录，不能删除（可把到账金额改为 0 冲回）。")
+        contract = self.instance.contract_amount
+        planned = sum((f.cleaned_data["planned_amount"] for f in live), Decimal(0))
+        if contract is not None and live and planned != contract:
+            raise ValidationError(f"各阶段计划金额合计 {planned} 应等于合同额 {contract}")
+        received = sum((f.cleaned_data.get("received_amount") or 0 for f in live), Decimal(0))
+        if contract is not None and received > contract:
+            raise ValidationError(f"到账合计 {received} 超过合同额 {contract}")
+        for f in live:
+            # 表单校验后 instance 已被新值覆盖，从数据库取原值
+            old = m.PaymentStage.objects.filter(pk=f.instance.pk).first() if f.instance.pk else None
+            new_amt, new_date = f.cleaned_data.get("received_amount") or 0, f.cleaned_data.get("received_date")
+            if old and (old.received_amount, old.received_date) == (new_amt, new_date):
+                continue
+            dates = {d for d in (old.received_date if old else None, new_date) if d}
+            if any(quarter_settled(d) for d in dates):
+                raise ValidationError(f"第{f.cleaned_data['seq']}期到账所在季度已分红结算，请先冲正该季度")
+
+
+StageFormSet = inlineformset_factory(m.Project, m.PaymentStage, form=StageForm, formset=BaseStageFormSet, extra=1)
+
+
+class AssignmentForm(forms.ModelForm):
+    class Meta:
+        model = m.ProjectAssignment
+        fields = ["role", "partner", "percent"]
+
+    def __init__(self, *args, rule=None, **kwargs):
+        super().__init__(*args, **kwargs)
+        if rule:
+            self.fields["role"].queryset = rule.roles.all()
+        self.fields["role"].label_from_instance = lambda r: f"{r.name}（{r.ratio}）"
+        self.fields["partner"].queryset = m.Partner.objects.filter(active=True)
+
+
+class BaseAssignmentFormSet(forms.BaseInlineFormSet):
+    def __init__(self, *args, rule=None, **kwargs):
+        self.rule = rule
+        super().__init__(*args, **kwargs)
+
+    def get_form_kwargs(self, index):
+        return {**super().get_form_kwargs(index), "rule": self.rule}
+
+    @property
+    def empty_form(self):
+        form = self.form(auto_id=self.auto_id, prefix=self.add_prefix("__prefix__"), empty_permitted=True,
+                         use_required_attribute=False, rule=self.rule)
+        self.add_fields(form, None)
+        return form
+
+    def clean(self):
+        super().clean()
+        if any(self.errors):
+            return
+        totals = {}
+        for f in self.forms:
+            if f.cleaned_data and not f.cleaned_data.get("DELETE"):
+                role = f.cleaned_data["role"]
+                if self.rule and role.rule_id != self.rule.id:
+                    raise ValidationError(f"角色“{role}”不属于业务类型“{self.rule}”")
+                totals[role] = totals.get(role, Decimal(0)) + f.cleaned_data["percent"]
+        bad = [f"{r.name} {t}" for r, t in totals.items() if t != 1]
+        if bad:
+            raise ValidationError("每个角色的贡献人占比合计应等于 1：" + "，".join(bad))
+
+
+AssignmentFormSet = inlineformset_factory(
+    m.Project, m.ProjectAssignment, form=AssignmentForm, formset=BaseAssignmentFormSet, extra=1
+)
+
+
+class SalaryForm(StyledMixin, forms.ModelForm):
+    class Meta:
+        model = m.ProjectSalary
+        fields = ["date", "amount", "note"]
+
+
+SalaryFormSet = inlineformset_factory(m.Project, m.ProjectSalary, form=SalaryForm, extra=1)
+
+
+class FixedExpenseForm(StyledMixin, forms.ModelForm):
+    class Meta:
+        model = m.FixedExpense
+        fields = ["date", "category", "amount", "note"]
+
+    def clean(self):
+        data = super().clean()
+        for d in {self.instance.date if self.instance.pk else None, data.get("date")}:
+            if d and quarter_settled(d):
+                raise ValidationError("该季度已分红结算，不能新增或修改费用，请先冲正该季度")
+        return data
+
+
+class CompanyEntryForm(StyledMixin, forms.ModelForm):
+    class Meta:
+        model = m.CompanyEntry
+        fields = ["date", "kind", "amount", "note"]
+
+    def __init__(self, *args, **kwargs):
+        super().__init__(*args, **kwargs)
+        k = m.CompanyEntry.Kind
+        self.fields["kind"].choices = [(k.INITIAL, k.INITIAL.label), (k.ADJUST, k.ADJUST.label)]
+
+
+class SystemSettingForm(forms.ModelForm):
+    class Meta:
+        model = m.SystemSetting
+        fields = ["partner_base", "staff_base", "social_company_rate", "social_personal_rate",
+                  "fund_company_rate", "fund_personal_rate", "retain_ratio"]

@@ -1,0 +1,5 @@
+<form method="get" class="card">
+  期间 <input type="date" name="start" value="{{ start|date:'Y-m-d' }}"> 至 <input type="date" name="end" value="{{ end|date:'Y-m-d' }}">
+  <button class="btn ghost">查询</button>
+  {% if export %}<button class="btn ghost" name="export" value="1">导出 Excel</button>{% endif %}
+</form>

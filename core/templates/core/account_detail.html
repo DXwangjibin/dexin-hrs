@@ -1,0 +1,31 @@
+{% extends "core/base.html" %}
+{% block content %}
+<h1>{{ partner }} 的账户 <span style="font-size:14px;font-weight:normal">当前余额 <b class="{% if balance < 0 %}neg{% endif %}">{{ balance }}</b>{% if balance < 0 %}（预支）{% endif %}</span></h1>
+<form method="get" class="card">
+  期间 <input type="date" name="start" value="{{ start|date:'Y-m-d' }}"> 至 <input type="date" name="end" value="{{ end|date:'Y-m-d' }}">
+  <button class="btn ghost">查询</button>
+  <a class="btn ghost" href="{% url 'ledger_export' partner.pk %}?start={{ start|date:'Y-m-d' }}&end={{ end|date:'Y-m-d' }}">导出 Excel</a>
+</form>
+{% if is_gl %}
+<div class="card" style="display:flex;gap:32px;flex-wrap:wrap">
+  <form method="post">{% csrf_token %}<b>录入提取</b>
+    {{ form.non_field_errors }}
+    <div>{% for f in form %}<label style="margin-right:8px">{{ f.label }} {{ f }}</label>{{ f.errors }}{% endfor %}</div>
+    <button class="btn" style="margin-top:6px">保存</button>
+  </form>
+  <form method="post">{% csrf_token %}<input type="hidden" name="action" value="adjust"><b>录入调整</b>
+    <div>{% for f in adjust %}<label style="margin-right:8px">{{ f.label }} {{ f }}</label>{{ f.errors }}{% endfor %}</div>
+    <button class="btn ghost" style="margin-top:6px">保存</button>
+  </form>
+</div>
+{% endif %}
+<div class="card"><table>
+  <tr><th>日期</th><th>类型</th><th>说明</th><th class="num">金额</th><th class="num">余额</th></tr>
+  <tr><td></td><td>期初余额</td><td></td><td></td><td class="num">{{ ledger.opening }}</td></tr>
+  {% for r in ledger.rows %}{% with e=r.entry %}
+  <tr><td>{{ e.date|date:"Y-m-d" }}</td><td>{{ e.get_kind_display }}</td><td>{{ e.note }}</td>
+      <td class="num {% if e.amount < 0 %}neg{% endif %}">{{ e.amount }}</td><td class="num {% if r.balance < 0 %}neg{% endif %}">{{ r.balance }}</td></tr>
+  {% endwith %}{% empty %}<tr><td colspan="5" style="color:#999">暂无流水</td></tr>{% endfor %}
+</table></div>
+<p class="help">流水只增不改。录错请录入一笔反向“调整”。</p>
+{% endblock %}

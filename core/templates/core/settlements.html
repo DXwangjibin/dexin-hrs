@@ -1,0 +1,50 @@
+{% extends "core/base.html" %}
+{% block content %}
+<h1>季度结算</h1>
+<div class="hint">季度结余 = 本季股东池 − 本季固定费用。盈利按持股分红（留存比例见系统参数）；亏损先由公司账户承担，余额不足时差额才按持股分摊给合伙人。预览时会先生成本季三个月的社保公积金费用。</div>
+<form method="get" class="card">
+  年 <input name="year" type="number" value="{{ year }}" style="width:90px">
+  季度 <select name="quarter">{% for q in "1234" %}<option value="{{ q }}" {% if q == quarter|stringformat:"d" %}selected{% endif %}>Q{{ q }}</option>{% endfor %}</select>
+  <button class="btn ghost" name="preview" value="1">预览</button>
+</form>
+
+{% if preview %}
+<div class="card">
+  <h2 style="margin-top:0">{{ preview.year }}Q{{ preview.quarter }} 预览{% if settled %}（已结算）{% endif %}</h2>
+  <table style="width:auto">
+    <tr><td>股东池</td><td class="num">{{ preview.pool }}</td></tr>
+    <tr><td>固定费用</td><td class="num">−{{ preview.expenses }}</td></tr>
+    <tr><td><b>季度结余</b></td><td class="num {% if preview.result < 0 %}neg{% endif %}"><b>{{ preview.result }}</b></td></tr>
+    <tr><td>公司账户余额（结算前）</td><td class="num">{{ preview.company_before }}</td></tr>
+    <tr><td>公司账户承担亏损</td><td class="num">{{ preview.company_covered }}</td></tr>
+    <tr><td>留存公司</td><td class="num">{{ preview.retained }}</td></tr>
+    <tr><td><b>分给合伙人</b></td><td class="num {% if preview.distributed < 0 %}neg{% endif %}"><b>{{ preview.distributed }}</b></td></tr>
+  </table>
+  {% if preview.shares %}
+  <table style="width:auto;margin-top:12px"><tr><th>合伙人</th><th>持股</th><th class="num">分红</th></tr>
+  {% for p, a in preview.shares %}<tr><td>{{ p }}</td><td>{{ p.share_ratio }}</td><td class="num {% if a < 0 %}neg{% endif %}">{{ a }}</td></tr>{% endfor %}
+  </table>
+  {% endif %}
+  {% if is_gl and not settled %}
+  <form method="post" action="{% url 'settle' %}" style="margin-top:12px">{% csrf_token %}
+    <input type="hidden" name="year" value="{{ preview.year }}"><input type="hidden" name="quarter" value="{{ preview.quarter }}">
+    <button class="btn">确认结算</button> <span class="help">结算后本季到账和固定费用锁定，修改需先冲正。</span>
+  </form>
+  {% endif %}
+</div>
+{% endif %}
+
+<h2>结算记录</h2>
+<div class="card"><table>
+  <tr><th>季度</th><th class="num">股东池</th><th class="num">固定费用</th><th class="num">结余</th><th class="num">公司承担</th><th class="num">留存</th><th class="num">分给合伙人</th><th>状态</th><th>结算时间</th><th></th></tr>
+  {% for s in settlements %}
+  <tr>
+    <td>{{ s }}</td><td class="num">{{ s.pool }}</td><td class="num">{{ s.expenses }}</td>
+    <td class="num {% if s.result < 0 %}neg{% endif %}">{{ s.result }}</td><td class="num">{{ s.company_covered }}</td>
+    <td class="num">{{ s.retained }}</td><td class="num {% if s.distributed < 0 %}neg{% endif %}">{{ s.distributed }}</td>
+    <td>{% if s.reversed %}已冲正{% else %}有效{% endif %}</td><td>{{ s.created_at|date:"Y-m-d H:i" }}</td>
+    <td>{% if is_gl and not s.reversed %}<form method="post" action="{% url 'settlement_reverse' s.pk %}" onsubmit="return confirm('确定冲正 {{ s }}？')" style="margin:0">{% csrf_token %}<button class="btn ghost">冲正</button></form>{% endif %}</td>
+  </tr>
+  {% empty %}<tr><td colspan="10" style="color:#999">暂无</td></tr>{% endfor %}
+</table></div>
+{% endblock %}

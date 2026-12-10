@@ -1,0 +1,22 @@
+{% extends "core/base.html" %}
+{% block content %}
+<h1>{{ title }}
+  {% if is_gl and create_url %}<a class="btn" href="{{ create_url }}">新增</a>{% endif %}
+  {% if summary %}<span style="font-size:14px;font-weight:normal;color:#555">{{ summary }}</span>{% endif %}
+</h1>
+{% if hint %}<div class="hint">{{ hint }}</div>{% endif %}
+{% if request.resolver_match.url_name == 'project_list' %}
+<form method="get" style="margin-bottom:12px"><input name="q" value="{{ request.GET.q }}" placeholder="项目编号或名称"> <button class="btn ghost">搜索</button></form>
+{% endif %}
+<div class="card">
+<table>
+  <tr>{% for h in headers %}<th>{{ h }}</th>{% endfor %}</tr>
+  {% for r in rows %}
+  <tr {% if r.url %}class="link" onclick="location='{{ r.url }}'"{% endif %}>
+    {% for c in r.cells %}<td>{{ c }}</td>{% endfor %}
+  </tr>
+  {% empty %}<tr><td colspan="{{ headers|length }}" style="color:#999">暂无数据</td></tr>
+  {% endfor %}
+</table>
+</div>
+{% endblock %}

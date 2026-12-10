@@ -1,0 +1,71 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>{% block title %}{{ title|default:"收益分配" }}{% endblock %} · 德信收益分配</title>
+<style>
+  :root { --c: #1f5fbf; --bg: #f5f6f8; --bd: #dde1e6; }
+  * { box-sizing: border-box; }
+  body { margin: 0; font: 14px/1.6 -apple-system, "PingFang SC", "Microsoft YaHei", sans-serif; background: var(--bg); color: #222; }
+  header { background: #fff; border-bottom: 1px solid var(--bd); padding: 0 24px; display: flex; align-items: center; gap: 16px; min-height: 52px; flex-wrap: wrap; }
+  header .brand { font-weight: 600; color: var(--c); margin-right: 12px; }
+  header a { color: #444; text-decoration: none; }
+  header a.on { color: var(--c); font-weight: 600; }
+  header .right { margin-left: auto; color: #888; display: flex; gap: 12px; align-items: center; }
+  main { max-width: 1400px; margin: 24px auto; padding: 0 24px; }
+  h1 { font-size: 20px; margin: 0 0 16px; display: flex; align-items: center; gap: 12px; }
+  h2 { font-size: 16px; margin: 24px 0 8px; }
+  .card { background: #fff; border: 1px solid var(--bd); border-radius: 6px; padding: 16px; margin-bottom: 16px; overflow-x: auto; }
+  table { border-collapse: collapse; width: 100%; }
+  th, td { border-bottom: 1px solid #eee; padding: 6px 8px; text-align: left; white-space: nowrap; }
+  th { background: #fafbfc; font-weight: 600; color: #555; }
+  td.num, th.num { text-align: right; font-variant-numeric: tabular-nums; }
+  tr.link { cursor: pointer; } tr.link:hover td { background: #f3f7ff; }
+  .btn { display: inline-block; padding: 5px 14px; border-radius: 4px; border: 1px solid var(--c); background: var(--c); color: #fff; text-decoration: none; cursor: pointer; font-size: 14px; }
+  .btn.ghost { background: #fff; color: var(--c); }
+  .btn.danger { background: #c0392b; border-color: #c0392b; }
+  input, select { padding: 4px 6px; border: 1px solid #ccc; border-radius: 4px; font: inherit; max-width: 100%; }
+  table input:not([type=checkbox]) { width: 130px; } table select { max-width: 200px; }
+  .form-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(260px, 1fr)); gap: 12px 20px; }
+  .form-grid label { display: block; color: #555; margin-bottom: 2px; }
+  .form-grid input:not([type=checkbox]), .form-grid select { width: 100%; }
+  .help { color: #999; font-size: 12px; }
+  .errorlist { color: #c0392b; margin: 4px 0; padding-left: 18px; }
+  .msg { padding: 8px 12px; border-radius: 4px; margin-bottom: 12px; background: #e8f5e9; color: #2e7d32; }
+  .msg.error { background: #fdecea; color: #c0392b; }
+  .hint { color: #777; background: #fffbe6; border: 1px solid #f3e3a1; padding: 8px 12px; border-radius: 4px; margin-bottom: 12px; }
+  .stats { display: flex; gap: 16px; flex-wrap: wrap; }
+  .stat { background: #fff; border: 1px solid var(--bd); border-radius: 6px; padding: 16px 20px; min-width: 200px; }
+  .stat b { display: block; font-size: 22px; color: var(--c); }
+  .neg { color: #c0392b; }
+</style>
+</head>
+<body>
+{% if user.is_authenticated %}
+<header>
+  <span class="brand">德信收益分配</span>
+  {% with n=request.resolver_match.url_name|default:"" %}
+  <a href="{% url 'home' %}" {% if n == 'home' %}class="on"{% endif %}>首页</a>
+  <a href="{% url 'project_list' %}" {% if 'project_' in n %}class="on"{% endif %}>项目</a>
+  <a href="{% url 'partner_list' %}" {% if 'partner_' in n %}class="on"{% endif %}>人员</a>
+  <a href="{% url 'account_list' %}" {% if 'account_' in n or n == 'monthly_withdraw' or n == 'ledger_export' %}class="on"{% endif %}>账户</a>
+  <a href="{% url 'settlements' %}" {% if n == 'settlements' %}class="on"{% endif %}>季度结算</a>
+  <a href="{% url 'report_projects' %}" {% if n == 'report_projects' %}class="on"{% endif %}>项目报表</a>
+  <a href="{% url 'report_partners' %}" {% if n == 'report_partners' %}class="on"{% endif %}>合伙人报表</a>
+  <a href="{% url 'expense_list' %}" {% if 'expense_' in n %}class="on"{% endif %}>固定费用</a>
+  <a href="{% url 'company_list' %}" {% if 'company_' in n %}class="on"{% endif %}>公司账户</a>
+  <a href="{% url 'rule_list' %}" {% if 'rule_' in n %}class="on"{% endif %}>规则</a>
+  {% if is_gl %}<a href="{% url 'settings' %}" {% if n == 'settings' %}class="on"{% endif %}>系统参数</a>{% endif %}
+  {% endwith %}
+  <span class="right">{{ user.get_username }}{% if is_gl %}（GL）{% else %}（只读）{% endif %}
+    <form method="post" action="{% url 'logout' %}" style="margin:0">{% csrf_token %}<button class="btn ghost">退出</button></form>
+  </span>
+</header>
+{% endif %}
+<main>
+  {% for m in messages %}<div class="msg {{ m.tags }}">{{ m }}</div>{% endfor %}
+  {% block content %}{% endblock %}
+</main>
+</body>
+</html>
