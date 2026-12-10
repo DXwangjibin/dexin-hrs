@@ -6,7 +6,7 @@ from django.db import transaction
 
 from core import sample
 from core import services as svc
-from core.models import AccountEntry, DividendSettlement
+from core.models import DividendSettlement
 
 
 class Rollback(Exception):
@@ -42,12 +42,15 @@ class Command(BaseCommand):
                     extra = f"（扣工资 {rs.salary_deduct}）" if rs.salary_deduct else ""
                     w(f"    {rs.role.name} {rs.gross}{extra} → {who}")
             for pp in r["partners"]:
-                w(f"  {pp['partner']}: 贡献收益 {pp['contribution']}，股东池按持股折算 {pp['dividend_est']}，合计 {pp['total']}")
+                w(f"  {pp['partner']}: 贡献收益 {pp['contribution']}，分红参考 {pp['dividend_est']}，合计 {pp['total']}"
+                  f"（合同预期：贡献 {pp['expected_contribution']}，分红参考 {pp['expected_dividend']}）")
         w("\n## 季度分红")
         for st in DividendSettlement.objects.order_by("year", "quarter"):
-            w(f"- {st}: 股东池 {st.pool} - 固定费用 {st.expenses} + 结转 {st.carry_in} = 可分红 {st.distributable}")
+            w(f"- {st}: 股东池 {st.pool} - 固定费用 {st.expenses} = 结余 {st.result}；"
+              f"公司账户承担 {st.company_covered}，留存 {st.retained}，分给合伙人 {st.distributed}")
             for e in st.accountentry_set.all():
                 w(f"    {e.partner} {e.amount}")
+        w(f"公司账户：初始 10000.00，期末余额 {svc.company_balance()}")
         w("\n## 合伙人账户（2026-01-01 至 2026-06-30）")
         for p in data["partners"]:
             r = svc.partner_report(p, dt.date(2026, 1, 1), dt.date(2026, 6, 30))

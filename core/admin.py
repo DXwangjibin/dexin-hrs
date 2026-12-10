@@ -50,10 +50,15 @@ class FixedExpenseAdmin(admin.ModelAdmin):
 
 @admin.register(m.DividendSettlement)
 class SettlementAdmin(admin.ModelAdmin):
-    list_display = ("__str__", "pool", "expenses", "carry_in", "distributable", "reversed")
+    list_display = ("__str__", "pool", "expenses", "result", "retained", "company_covered", "distributed", "reversed")
 
 
 @admin.register(m.AccountEntry)
 class AccountEntryAdmin(admin.ModelAdmin):
     list_display = ("date", "partner", "kind", "amount", "note")
     list_filter = ("partner", "kind")
+
+
+@admin.register(m.CompanyEntry)
+class CompanyEntryAdmin(admin.ModelAdmin):
+    list_display = ("date", "kind", "amount", "note")

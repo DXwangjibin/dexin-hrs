@@ -3,14 +3,15 @@ import datetime as dt
 from decimal import Decimal as D
 
 from . import services as svc
-from .models import AccountEntry, FixedExpense, Partner, PaymentStage, Project, ProjectAssignment, ProjectSalary, Rule
+from .models import AccountEntry, CompanyEntry, FixedExpense, Partner, PaymentStage, Project, ProjectAssignment, ProjectSalary, Rule
 
 
 def load():
+    CompanyEntry.objects.create(date=dt.date(2025, 12, 31), kind="initial", amount=D("10000"), note="初始余额")
     zs = Partner.objects.create(name="张三", identity="GP", share_ratio=D("0.4"), social_base=D("10000"))
     ls = Partner.objects.create(name="李四", identity="GP", share_ratio=D("0.3"))
     ww = Partner.objects.create(name="王五", identity="LP", share_ratio=D("0.3"))
-    xz = Partner.objects.create(name="员工小赵", identity="STAFF", receives_dividend=False)
+    xz = Partner.objects.create(name="员工小赵", identity="STAFF", receives_dividend=False, social_base=D("6000"))
 
     dev = Rule.objects.get(name="软件研发")
     ops = Rule.objects.get(name="系统运维")

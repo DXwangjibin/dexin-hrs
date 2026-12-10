@@ -5,7 +5,7 @@ from django.test import TestCase, override_settings
 
 from . import sample
 from . import services as svc
-from .models import AccountEntry, DividendSettlement, FixedExpense, Partner, PaymentStage, ProjectSalary
+from .models import AccountEntry, CompanyEntry, DividendSettlement, FixedExpense, Partner, PaymentStage, ProjectSalary
 
 
 class SplitTest(TestCase):
@@ -35,29 +35,48 @@ class SampleTest(TestCase):
         rs = [r for r in svc.stage_breakdown(self.p2.stages.get()).roles if r.role.name == "日常运维"][0]
         self.assertEqual((rs.gross, rs.salary_deduct, rs.net), (D("20000.00"), D("8000"), D("12000.00")))
 
-    def test_quarter_dividend_and_carry(self):
+    def test_quarter_dividend_and_company_account(self):
         q1 = DividendSettlement.objects.get(year=2026, quarter=1)
-        self.assertEqual(q1.distributable, D("18920.00"))
+        self.assertEqual((q1.result, q1.distributed), (D("18920.00"), D("18920.00")))
         divs = dict(q1.accountentry_set.values_list("partner__name", "amount"))
         self.assertEqual(divs, {"张三": D("7568.00"), "李四": D("5676.00"), "王五": D("5676.00")})
+        # Q2 亏损 18080：公司账户 10000 先承担，余下 8080 按持股分摊
         q2 = DividendSettlement.objects.get(year=2026, quarter=2)
-        self.assertEqual(q2.distributable, D("-18080.00"))
-        self.assertFalse(q2.accountentry_set.exists())
-        # Q3 收到 20000 股东池（样例未生成 Q3 社保费用），抵扣 Q2 结转亏损 18080
-        st = PaymentStage.objects.create(project=self.p2, seq=2, planned_amount=D("40000"),
-                                         received_amount=D("40000"), received_date=dt.date(2026, 8, 1))
+        self.assertEqual((q2.result, q2.company_covered, q2.distributed),
+                         (D("-18080.00"), D("10000.00"), D("-8080.00")))
+        self.assertEqual(dict(q2.accountentry_set.values_list("partner__name", "amount"))["张三"], D("-3232.00"))
+        self.assertEqual(svc.company_balance(), D("0"))
+        # Q3 盈利全额分红
+        PaymentStage.objects.create(project=self.p2, seq=2, planned_amount=D("40000"),
+                                    received_amount=D("40000"), received_date=dt.date(2026, 8, 1))
         q3 = svc.settle_quarter(2026, 3)
-        self.assertEqual((q3.pool, q3.carry_in, q3.distributable), (D("20000.00"), D("-18080.00"), D("1920.00")))
-        self.assertIsNotNone(st)
+        self.assertEqual((q3.result, q3.distributed), (D("20000.00"), D("20000.00")))
 
-    def test_staff_gets_no_dividend_and_no_social(self):
-        self.assertFalse(self.xz.entries.exclude(kind=AccountEntry.Kind.CONTRIBUTION).exists())
-        self.assertEqual(svc.balance(self.xz), D("14400.00"))
+    def test_loss_fully_covered_by_company(self):
+        CompanyEntry.objects.create(date=dt.date(2026, 1, 1), kind="adjust", amount=D("50000"))
+        q2 = DividendSettlement.objects.get(year=2026, quarter=2)
+        svc.reverse_settlement(q2, dt.date(2026, 7, 1))
+        new = svc.settle_quarter(2026, 2)
+        self.assertEqual((new.company_covered, new.distributed), (D("18080.00"), D("0")))
+        self.assertFalse(new.accountentry_set.exists())
+        self.assertEqual(svc.company_balance(), D("41920.00"))
+
+    @override_settings(HRS_RETAIN_RATIO="0.1")
+    def test_retain_ratio(self):
+        q1 = DividendSettlement.objects.get(year=2026, quarter=1)
+        svc.reverse_settlement(q1, dt.date(2026, 4, 1))
+        new = svc.settle_quarter(2026, 1)
+        self.assertEqual((new.retained, new.distributed), (D("1892.00"), D("17028.00")))
+
+    def test_staff_no_dividend_but_same_social_rule(self):
+        self.assertFalse(self.xz.entries.filter(kind=AccountEntry.Kind.DIVIDEND).exists())
+        self.assertEqual(svc.social_self_cost(self.xz), D("360.00"))  # (6000-5000)×36%
+        self.assertEqual(svc.balance(self.xz), D("12240.00"))  # 14400 - 360×6
 
     def test_partner_balance_and_advance(self):
-        # 张三：贡献 9000 + 分红 7568 - 超额社保 1080×6 - 工资 20000 = -9912（预支）
+        # 张三：贡献 9000 + 分红 7568 - 3232 - 超额社保 1080×6 - 工资 20000 = -13144（预支）
         self.assertEqual(svc.social_self_cost(self.zs), D("1080.00"))
-        self.assertEqual(svc.balance(self.zs), D("-9912.00"))
+        self.assertEqual(svc.balance(self.zs), D("-13144.00"))
 
     def test_repost_is_idempotent_and_appends_correction(self):
         s = self.p1.stages.get(seq=1)
@@ -78,9 +97,9 @@ class SampleTest(TestCase):
         FixedExpense.objects.create(date=dt.date(2026, 3, 1), category="tax", amount=D("2000"))
         svc.reverse_settlement(q1, dt.date(2026, 4, 5))
         new = svc.settle_quarter(2026, 1)
-        self.assertEqual(new.distributable, D("16920.00"))
+        self.assertEqual(new.distributed, D("16920.00"))
         self.assertEqual(
-            sum(e.amount for e in self.zs.entries.filter(kind=AccountEntry.Kind.DIVIDEND)), D("6768.00")
+            sum(e.amount for e in self.zs.entries.filter(kind=AccountEntry.Kind.DIVIDEND, settlement__year=2026, settlement__quarter=1)), D("6768.00")
         )
 
     def test_lp_switch(self):
@@ -94,7 +113,7 @@ class SampleTest(TestCase):
     def test_partner_report(self):
         r = svc.partner_report(self.ls, dt.date(2026, 1, 1), dt.date(2026, 6, 30))
         self.assertEqual(r["contribution"], D("33600.00"))
-        self.assertEqual(r["dividend"], D("5676.00"))
+        self.assertEqual(r["dividend"], D("3252.00"))
         self.assertEqual({k.code: v for k, v in r["by_project"].items()}, {"P001": D("21600.00"), "P002": D("12000.00")})
 
     def test_company_social_auto_expense(self):
@@ -130,9 +149,10 @@ class SalaryAcrossStagesTest(TestCase):
         self.assertEqual(net(s2), D("2000.00"))  # 8000 - 6000
 
 
-@override_settings(HRS_DIVIDEND_LOSS_MODE="negative")
-class NegativeModeTest(TestCase):
-    def test_negative_dividend(self):
-        sample.load()
-        q2 = DividendSettlement.objects.get(year=2026, quarter=2)
-        self.assertEqual(sum(e.amount for e in q2.accountentry_set.all()), D("-18080.00"))
+class ExpectedTest(TestCase):
+    def test_contract_expected(self):
+        d = sample.load()
+        rep = svc.project_report(d["projects"][1])
+        ls = [r for r in rep["partners"] if r["partner"].name == "李四"][0]
+        self.assertEqual(ls["expected_contribution"], D("20000.00"))  # 合同预期不扣工资
+        self.assertEqual(ls["contribution"], D("12000.00"))

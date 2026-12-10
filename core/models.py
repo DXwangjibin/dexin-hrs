@@ -185,8 +185,10 @@ class DividendSettlement(models.Model):
     quarter = models.PositiveSmallIntegerField("季度")
     pool = models.DecimalField("股东池", **MONEY)
     expenses = models.DecimalField("固定费用", **MONEY)
-    carry_in = models.DecimalField("上期结转亏损", **MONEY, default=0)
-    distributable = models.DecimalField("可分红", **MONEY)
+    result = models.DecimalField("季度结余", **MONEY, help_text="股东池 - 固定费用")
+    retained = models.DecimalField("留存公司", **MONEY, default=0)
+    company_covered = models.DecimalField("公司账户承担亏损", **MONEY, default=0)
+    distributed = models.DecimalField("分给合伙人", **MONEY, help_text="负数表示公司余额不足，由合伙人按持股承担")
     reversed = models.BooleanField("已冲正", default=False)
     created_at = models.DateTimeField(auto_now_add=True)
 
@@ -200,6 +202,28 @@ class DividendSettlement(models.Model):
 
     def __str__(self):
         return f"{self.year}Q{self.quarter}"
+
+
+class CompanyEntry(models.Model):
+    """公司账户流水，只增不改。余额 = 合计，用于承担季度亏损。"""
+
+    class Kind(models.TextChoices):
+        INITIAL = "initial", "初始余额"
+        RETAIN = "retain", "季度留存"
+        LOSS = "loss", "承担季度亏损"
+        ADJUST = "adjust", "调整"
+
+    date = models.DateField("日期")
+    kind = models.CharField("类型", max_length=10, choices=Kind.choices)
+    amount = models.DecimalField("金额", **MONEY)
+    settlement = models.ForeignKey(
+        DividendSettlement, null=True, blank=True, on_delete=models.PROTECT, verbose_name="来源分红"
+    )
+    note = models.CharField("说明", max_length=200, blank=True)
+
+    class Meta:
+        verbose_name = verbose_name_plural = "公司账户流水"
+        ordering = ("date", "id")
 
 
 class AccountEntry(models.Model):

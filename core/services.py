@@ -3,10 +3,10 @@
 口径（待用户确认的假设见 docs/rules.md）：
 - 按阶段实际到账金额分配；居间费按到账比例摊到各阶段。
 - 阶段基数 = 到账金额 × (项目基数 / 合同额)。
-- 股东池 = 阶段基数 × 股东比例，季度汇总扣除固定费用后按持股份额分红；亏损结转下季度。
+- 股东池 = 阶段基数 × 股东比例，季度汇总扣除固定费用后按持股份额分红；亏损先由公司账户承担。
 - 角色金额 = 阶段基数 × 角色比例，按项目分工的角色内占比分给合伙人。
 - “含人员工资”角色：先累计扣除项目人员工资，余额再分。
-- 社保/公积金超出公司承担基数的部分，按个人承担比例每月从账户扣除。
+- 社保/公积金超出公司承担基数的部分，按个人承担比例每月从账户扣除（合伙人和非合伙人相同）。
 """
 from __future__ import annotations
 
@@ -21,6 +21,7 @@ from django.db.models import Q, Sum
 
 from .models import (
     AccountEntry,
+    CompanyEntry,
     DividendSettlement,
     FixedExpense,
     Partner,
@@ -165,48 +166,64 @@ def _dividend_partners():
     )
 
 
+def company_balance(until: dt.date | None = None) -> Decimal:
+    qs = CompanyEntry.objects.all()
+    if until:
+        qs = qs.filter(date__lte=until)
+    return qs.aggregate(s=Sum("amount"))["s"] or ZERO
+
+
 @transaction.atomic
 def settle_quarter(year: int, quarter: int) -> DividendSettlement:
     """季度分红结算。
 
-    settings.HRS_DIVIDEND_LOSS_MODE:
-      carry    固定费用大于股东池时本季不分红，亏损结转下季度抵扣（默认）
-      negative 亏损按持股份额记为各合伙人负数分红
+    季度结余 = 股东池 - 固定费用。
+    - 结余为正：按 HRS_RETAIN_RATIO 留存到公司账户（默认 0），其余按持股份额分红。
+    - 结余为负：先由公司账户余额承担；公司余额不够时，差额按持股份额记为合伙人负数分红。
+      即只要公司账户不出现负数，就不从合伙人账户扣。
     """
     if DividendSettlement.objects.filter(year=year, quarter=quarter, reversed=False).exists():
         raise ValueError(f"{year}Q{quarter} 已结算，如需重算请先冲正")
-    mode = settings.HRS_DIVIDEND_LOSS_MODE
-    prev = (
-        DividendSettlement.objects.filter(Q(year__lt=year) | Q(year=year, quarter__lt=quarter), reversed=False)
-        .order_by("-year", "-quarter")
-        .first()
-    )
-    carry_in = min(ZERO, prev.distributable) if (prev and mode == "carry") else ZERO
+    _, end = quarter_range(year, quarter)
     pool, expenses = quarter_pool(year, quarter), quarter_expenses(year, quarter)
-    distributable = pool - expenses + carry_in
+    result = pool - expenses
+    retained = covered = ZERO
+    if result > 0:
+        retained = q2(result * Decimal(settings.HRS_RETAIN_RATIO))
+    elif result < 0:
+        covered = min(-result, max(ZERO, company_balance(end)))
+    distributed = result - retained + covered
     st = DividendSettlement.objects.create(
-        year=year, quarter=quarter, pool=pool, expenses=expenses, carry_in=carry_in, distributable=distributable
+        year=year, quarter=quarter, pool=pool, expenses=expenses, result=result,
+        retained=retained, company_covered=covered, distributed=distributed,
     )
-    if distributable > 0 or (distributable < 0 and mode == "negative"):
-        _, end = quarter_range(year, quarter)
-        for partner, amt in split(distributable, [(p, p.share_ratio) for p in _dividend_partners()]):
+    if retained:
+        CompanyEntry.objects.create(date=end, kind=CompanyEntry.Kind.RETAIN, amount=retained,
+                                    settlement=st, note=f"{st} 留存")
+    if covered:
+        CompanyEntry.objects.create(date=end, kind=CompanyEntry.Kind.LOSS, amount=-covered,
+                                    settlement=st, note=f"{st} 承担亏损")
+    if distributed:
+        for partner, amt in split(distributed, [(p, p.share_ratio) for p in _dividend_partners()]):
             AccountEntry.objects.create(
                 partner=partner, date=end, kind=AccountEntry.Kind.DIVIDEND, amount=amt,
-                settlement=st, note=f"{st} 分红",
+                settlement=st, note=f"{st} 分红" + ("（公司余额不足，分摊亏损）" if amt < 0 else ""),
             )
     return st
 
 
 @transaction.atomic
 def reverse_settlement(st: DividendSettlement, date: dt.date | None = None) -> None:
-    """冲正季度分红：追加反向流水并标记已冲正，之后可重新结算。"""
+    """冲正季度分红：合伙人和公司账户都追加反向流水，标记已冲正，之后可重新结算。"""
     if st.reversed:
         raise ValueError("已冲正")
+    date = date or dt.date.today()
     for e in list(st.accountentry_set.all()):
-        AccountEntry.objects.create(
-            partner=e.partner, date=date or dt.date.today(), kind=e.kind, amount=-e.amount,
-            settlement=st, note=f"{st} 分红冲正",
-        )
+        AccountEntry.objects.create(partner=e.partner, date=date, kind=e.kind, amount=-e.amount,
+                                    settlement=st, note=f"{st} 分红冲正")
+    for e in list(st.companyentry_set.all()):
+        CompanyEntry.objects.create(date=date, kind=CompanyEntry.Kind.ADJUST, amount=-e.amount,
+                                    settlement=st, note=f"{st} 冲正")
     st.reversed = True
     st.save(update_fields=["reversed"])
 
@@ -215,8 +232,8 @@ def reverse_settlement(st: DividendSettlement, date: dt.date | None = None) -> N
 
 
 def social_self_cost(partner: Partner) -> Decimal:
-    """合伙人实际基数超过公司标准基数时，超额部分个人承担的月金额。非合伙人为 0。"""
-    if not partner.is_partner or not partner.insured:
+    """实际基数超过公司标准基数时，超额部分个人承担的月金额（合伙人、非合伙人同一规则）。"""
+    if not partner.insured:
         return ZERO
     base = partner.company_base
     social = max(ZERO, (partner.social_base or base) - base) * Decimal(settings.HRS_SOCIAL_SELF_RATE)
@@ -288,9 +305,20 @@ def balance(partner: Partner, until: dt.date | None = None) -> Decimal:
 
 
 def project_report(project: Project) -> dict:
-    """项目维度：各阶段回款、股东池、各合伙人贡献收益和股东池按持股折算（未扣固定费用）。"""
+    """项目维度：各阶段回款、股东池、各人贡献收益和分红收益参考（股东池按持股折算，未扣固定费用）。
+
+    expected_* 为按合同额全部回款计算的预期分配（不扣人员工资），实际按阶段到账计算。
+    """
     partners = list(Partner.objects.filter(active=True).order_by("id"))
     div_partners = _dividend_partners()
+    expected = defaultdict(lambda: {"expected_contribution": ZERO, "expected_dividend": ZERO})
+    base = project.base_amount
+    for role in project.rule.roles.all():
+        weights = [(a.partner, a.percent) for a in project.assignments.filter(role=role).select_related("partner")]
+        for p, amt in split(q2(base * role.ratio), weights):
+            expected[p.id]["expected_contribution"] += amt
+    for p, amt in split(q2(base * project.rule.shareholder_ratio), [(p, p.share_ratio) for p in div_partners]):
+        expected[p.id]["expected_dividend"] += amt
     rows = []
     totals = defaultdict(lambda: {"contribution": ZERO, "dividend_est": ZERO})
     for stage in project.stages.all():
@@ -305,7 +333,8 @@ def project_report(project: Project) -> dict:
             totals[p.id]["dividend_est"] += est.get(p.id, ZERO)
         rows.append({"stage": stage, "breakdown": bd, "contribution": dict(contrib), "dividend_est": est})
     per_partner = [
-        {"partner": p, **totals[p.id], "total": totals[p.id]["contribution"] + totals[p.id]["dividend_est"]}
+        {"partner": p, **totals[p.id], "total": totals[p.id]["contribution"] + totals[p.id]["dividend_est"],
+         **expected[p.id]}
         for p in partners
     ]
     return {"project": project, "stages": rows, "partners": per_partner}
