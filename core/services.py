@@ -15,7 +15,6 @@ from collections import defaultdict
 from dataclasses import dataclass, field
 from decimal import ROUND_HALF_UP, Decimal
 
-from django.conf import settings
 from django.db import transaction
 from django.db.models import Q, Sum
 
@@ -28,6 +27,7 @@ from .models import (
     PaymentStage,
     Project,
     ProjectSalary,
+    SystemSetting,
 )
 
 CENT = Decimal("0.01")
@@ -178,7 +178,7 @@ def settle_quarter(year: int, quarter: int) -> DividendSettlement:
     """季度分红结算。
 
     季度结余 = 股东池 - 固定费用。
-    - 结余为正：按 HRS_RETAIN_RATIO 留存到公司账户（默认 0），其余按持股份额分红。
+    - 结余为正：按系统参数“留存比例”留存到公司账户（默认 0），其余按持股份额分红。
     - 结余为负：先由公司账户余额承担；公司余额不够时，差额按持股份额记为合伙人负数分红。
       即只要公司账户不出现负数，就不从合伙人账户扣。
     """
@@ -189,7 +189,7 @@ def settle_quarter(year: int, quarter: int) -> DividendSettlement:
     result = pool - expenses
     retained = covered = ZERO
     if result > 0:
-        retained = q2(result * Decimal(settings.HRS_RETAIN_RATIO))
+        retained = q2(result * SystemSetting.get().retain_ratio)
     elif result < 0:
         covered = min(-result, max(ZERO, company_balance(end)))
     distributed = result - retained + covered
@@ -235,9 +235,9 @@ def social_self_cost(partner: Partner) -> Decimal:
     """实际基数超过公司标准基数时，超额部分个人承担的月金额（合伙人、非合伙人同一规则）。"""
     if not partner.insured:
         return ZERO
-    base = partner.company_base
-    social = max(ZERO, (partner.social_base or base) - base) * Decimal(settings.HRS_SOCIAL_SELF_RATE)
-    fund = max(ZERO, (partner.fund_base or base) - base) * Decimal(settings.HRS_FUND_SELF_RATE)
+    cfg, base = SystemSetting.get(), partner.company_base
+    social = max(ZERO, (partner.social_base or base) - base) * cfg.social_self_rate
+    fund = max(ZERO, (partner.fund_base or base) - base) * cfg.fund_self_rate
     return q2(social + fund)
 
 
@@ -246,7 +246,8 @@ def company_social_cost(person: Partner) -> tuple[Decimal, Decimal]:
     if not person.insured:
         return ZERO, ZERO
     base = person.company_base
-    return q2(base * Decimal(settings.HRS_COMPANY_SOCIAL_RATE)), q2(base * Decimal(settings.HRS_COMPANY_FUND_RATE))
+    cfg = SystemSetting.get()
+    return q2(base * cfg.social_company_rate), q2(base * cfg.fund_company_rate)
 
 
 def _quarter_settled(date: dt.date) -> bool:

@@ -11,6 +11,7 @@ RULES = [
 
 
 def seed(apps, schema_editor):
+    apps.get_model("core", "SystemSetting").objects.create(pk=1)
     Rule = apps.get_model("core", "Rule")
     RuleRole = apps.get_model("core", "RuleRole")
     for name, deduct, roles in RULES:

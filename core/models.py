@@ -11,6 +11,44 @@ MONEY = dict(max_digits=14, decimal_places=2)
 RATIO = dict(max_digits=7, decimal_places=4)
 
 
+class SystemSetting(models.Model):
+    """系统参数（单条记录），GL 可在页面修改。"""
+
+    partner_base = models.DecimalField("合伙人社保公积金基数", **MONEY, default=Decimal("7000"))
+    staff_base = models.DecimalField("非合伙人社保公积金基数", **MONEY, default=Decimal("5000"))
+    social_company_rate = models.DecimalField("社保公司比例", **RATIO, default=Decimal("0.26"))
+    social_personal_rate = models.DecimalField("社保个人比例", **RATIO, default=Decimal("0.10"))
+    fund_company_rate = models.DecimalField("公积金公司比例", **RATIO, default=Decimal("0.10"))
+    fund_personal_rate = models.DecimalField("公积金个人比例", **RATIO, default=Decimal("0.10"))
+    retain_ratio = models.DecimalField(
+        "盈利季度留存比例", **RATIO, default=Decimal("0"), help_text="留存到公司账户，0 表示全额分红"
+    )
+
+    class Meta:
+        verbose_name = verbose_name_plural = "系统参数"
+
+    def __str__(self):
+        return "系统参数"
+
+    def save(self, *args, **kwargs):
+        self.pk = 1
+        super().save(*args, **kwargs)
+
+    @classmethod
+    def get(cls) -> "SystemSetting":
+        obj, _ = cls.objects.get_or_create(pk=1)
+        return obj
+
+    @property
+    def social_self_rate(self) -> Decimal:
+        """提高基数时社保超额部分个人承担比例 = 公司比例 + 个人比例。"""
+        return self.social_company_rate + self.social_personal_rate
+
+    @property
+    def fund_self_rate(self) -> Decimal:
+        return self.fund_company_rate + self.fund_personal_rate
+
+
 class Partner(models.Model):
     """人员：合伙人（GP/LP）和非合伙人贡献人（员工等）。
 
@@ -47,9 +85,8 @@ class Partner(models.Model):
     @property
     def company_base(self) -> Decimal:
         """公司承担的社保公积金基数。"""
-        from django.conf import settings
-
-        return Decimal(settings.HRS_PARTNER_BASE if self.is_partner else settings.HRS_STAFF_BASE)
+        cfg = SystemSetting.get()
+        return cfg.partner_base if self.is_partner else cfg.staff_base
 
     def clean(self):
         from django.core.exceptions import ValidationError

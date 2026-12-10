@@ -1,11 +1,13 @@
 import datetime as dt
 from decimal import Decimal as D
 
-from django.test import TestCase, override_settings
+from django.test import TestCase
 
 from . import sample
 from . import services as svc
-from .models import AccountEntry, CompanyEntry, DividendSettlement, FixedExpense, Partner, PaymentStage, ProjectSalary
+from .models import (
+    AccountEntry, CompanyEntry, DividendSettlement, FixedExpense, Partner, PaymentStage, ProjectSalary, SystemSetting,
+)
 
 
 class SplitTest(TestCase):
@@ -61,8 +63,10 @@ class SampleTest(TestCase):
         self.assertFalse(new.accountentry_set.exists())
         self.assertEqual(svc.company_balance(), D("41920.00"))
 
-    @override_settings(HRS_RETAIN_RATIO="0.1")
     def test_retain_ratio(self):
+        cfg = SystemSetting.get()
+        cfg.retain_ratio = D("0.1")
+        cfg.save()
         q1 = DividendSettlement.objects.get(year=2026, quarter=1)
         svc.reverse_settlement(q1, dt.date(2026, 4, 1))
         new = svc.settle_quarter(2026, 1)
@@ -126,6 +130,13 @@ class SampleTest(TestCase):
         Partner.objects.create(name="新人", identity="STAFF", receives_dividend=False)
         svc.post_monthly_social(2026, 1)  # Q1 已结算，不改动
         self.assertEqual(svc.quarter_expenses(2026, 1), D("33080.00"))
+
+    def test_rates_configurable_and_self_rate_derived(self):
+        cfg = SystemSetting.get()
+        self.assertEqual((cfg.social_self_rate, cfg.fund_self_rate), (D("0.36"), D("0.20")))
+        cfg.social_personal_rate = D("0.08")
+        cfg.save()
+        self.assertEqual(svc.social_self_cost(self.zs), D("1020.00"))  # 3000 × 34%
 
     def test_withdraw_rejects_non_withdraw_kind(self):
         with self.assertRaises(ValueError):

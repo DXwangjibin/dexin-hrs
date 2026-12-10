@@ -62,3 +62,15 @@ class AccountEntryAdmin(admin.ModelAdmin):
 @admin.register(m.CompanyEntry)
 class CompanyEntryAdmin(admin.ModelAdmin):
     list_display = ("date", "kind", "amount", "note")
+
+
+@admin.register(m.SystemSetting)
+class SystemSettingAdmin(admin.ModelAdmin):
+    list_display = ("__str__", "partner_base", "staff_base", "social_company_rate", "social_personal_rate",
+                    "fund_company_rate", "fund_personal_rate", "retain_ratio")
+
+    def has_add_permission(self, request):
+        return not m.SystemSetting.objects.exists()
+
+    def has_delete_permission(self, request, obj=None):
+        return False

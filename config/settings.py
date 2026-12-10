@@ -122,11 +122,4 @@ STATIC_URL = "static/"
 
 DEFAULT_AUTO_FIELD = "django.db.models.BigAutoField"
 
-# ---- 收益分配参数 ----
-HRS_PARTNER_BASE = "7000"  # 公司为合伙人承担的社保公积金基数
-HRS_STAFF_BASE = "5000"  # 公司为非合伙人承担的社保公积金基数
-HRS_COMPANY_SOCIAL_RATE = "0.26"  # 公司列支社保费 = 基数 × 26%
-HRS_COMPANY_FUND_RATE = "0.10"  # 公司列支公积金 = 基数 × 10%
-HRS_SOCIAL_SELF_RATE = "0.36"  # 合伙人提高基数时，社保超额部分个人承担比例
-HRS_FUND_SELF_RATE = "0.20"  # 合伙人提高基数时，公积金超额部分个人承担比例
-HRS_RETAIN_RATIO = "0"  # 盈利季度留存到公司账户的比例，0=全额分红
+# 收益分配参数（社保公积金比例、基数、留存比例）在系统中的“系统参数”维护，见 core.models.SystemSetting
