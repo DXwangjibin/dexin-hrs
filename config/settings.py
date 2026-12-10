@@ -17,16 +17,46 @@ from pathlib import Path
 BASE_DIR = Path(__file__).resolve().parent.parent
 
 
+def _load_env_file(path):
+    """读取项目根目录 .env（KEY=VALUE），已存在的环境变量优先。"""
+    if not path.exists():
+        return
+    for line in path.read_text(encoding="utf-8").splitlines():
+        line = line.strip()
+        if line and not line.startswith("#") and "=" in line:
+            k, v = line.split("=", 1)
+            os.environ.setdefault(k.strip(), v.strip().strip('"').strip("'"))
+
+
+_load_env_file(BASE_DIR / ".env")
+
+
+def env(key, default=""):
+    return os.environ.get(key, default)
+
+
+def env_bool(key, default=False):
+    return env(key, str(default)).lower() in ("1", "true", "yes", "on")
+
+
+def env_list(key):
+    return [x.strip() for x in env(key).split(",") if x.strip()]
+
+
 # Quick-start development settings - unsuitable for production
 # See https://docs.djangoproject.com/en/5.2/howto/deployment/checklist/
 
 # SECURITY WARNING: keep the secret key used in production secret!
-SECRET_KEY = "django-insecure-pjxj9!w9(ko)wr0p031v*9v_&%6517hnyr5d)o=pg4bg%cbh!k"
+SECRET_KEY = env("HRS_SECRET_KEY", "django-insecure-dev-only-change-me")
 
 # SECURITY WARNING: don't run with debug turned on in production!
-DEBUG = True
+DEBUG = env_bool("HRS_DEBUG", True)
 
-ALLOWED_HOSTS = []
+ALLOWED_HOSTS = env_list("HRS_ALLOWED_HOSTS") or (["*"] if DEBUG else [])
+CSRF_TRUSTED_ORIGINS = env_list("HRS_CSRF_TRUSTED_ORIGINS")
+
+if not DEBUG and SECRET_KEY.startswith("django-insecure"):
+    raise RuntimeError("生产环境请在 .env 里设置 HRS_SECRET_KEY")
 
 
 # Application definition
@@ -43,6 +73,7 @@ INSTALLED_APPS = [
 
 MIDDLEWARE = [
     "django.middleware.security.SecurityMiddleware",
+    "whitenoise.middleware.WhiteNoiseMiddleware",
     "django.contrib.sessions.middleware.SessionMiddleware",
     "django.middleware.common.CommonMiddleware",
     "django.middleware.csrf.CsrfViewMiddleware",
@@ -118,6 +149,7 @@ USE_TZ = True
 # https://docs.djangoproject.com/en/5.2/howto/static-files/
 
 STATIC_URL = "static/"
+STATIC_ROOT = BASE_DIR / "staticfiles"
 
 # Default primary key field type
 # https://docs.djangoproject.com/en/5.2/ref/settings/#default-auto-field
@@ -128,3 +160,23 @@ DEFAULT_AUTO_FIELD = "django.db.models.BigAutoField"
 LOGIN_URL = "login"
 LOGIN_REDIRECT_URL = "home"
 LOGOUT_REDIRECT_URL = "login"
+
+# ---- 邮件（每月对账表）----
+EMAIL_HOST = env("HRS_EMAIL_HOST")
+EMAIL_PORT = int(env("HRS_EMAIL_PORT", "465"))
+EMAIL_HOST_USER = env("HRS_EMAIL_USER")
+EMAIL_HOST_PASSWORD = env("HRS_EMAIL_PASSWORD")
+EMAIL_USE_SSL = env_bool("HRS_EMAIL_USE_SSL", True)
+EMAIL_USE_TLS = env_bool("HRS_EMAIL_USE_TLS", False) and not EMAIL_USE_SSL
+EMAIL_TIMEOUT = 30
+DEFAULT_FROM_EMAIL = env("HRS_EMAIL_FROM", EMAIL_HOST_USER or "noreply@localhost")
+EMAIL_BACKEND = (
+    "django.core.mail.backends.smtp.EmailBackend" if EMAIL_HOST else "django.core.mail.backends.console.EmailBackend"
+)
+HRS_SITE_URL = env("HRS_SITE_URL", "http://127.0.0.1:8000")
+HRS_STATEMENT_CC = env_list("HRS_STATEMENT_CC")  # 对账表抄送（如 GL 邮箱）
+
+# ---- https（通过反向代理提供 https 时设 HRS_HTTPS=true）----
+if env_bool("HRS_HTTPS"):
+    SESSION_COOKIE_SECURE = CSRF_COOKIE_SECURE = True
+    SECURE_PROXY_SSL_HEADER = ("HTTP_X_FORWARDED_PROTO", "https")

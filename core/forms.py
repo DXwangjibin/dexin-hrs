@@ -196,7 +196,36 @@ class CompanyEntryForm(StyledMixin, forms.ModelForm):
 
 
 class SystemSettingForm(forms.ModelForm):
+    smtp_password = forms.CharField(
+        label="SMTP 授权码", required=False, widget=forms.PasswordInput(render_value=False),
+        help_text="加密保存，不回显；留空表示不修改",
+    )
+    clear_password = forms.BooleanField(label="清除已保存的授权码", required=False)
+
     class Meta:
         model = m.SystemSetting
         fields = ["partner_base", "staff_base", "social_company_rate", "social_personal_rate",
-                  "fund_company_rate", "fund_personal_rate", "retain_ratio"]
+                  "fund_company_rate", "fund_personal_rate", "retain_ratio",
+                  "smtp_host", "smtp_port", "smtp_security", "smtp_user", "smtp_from", "statement_cc",
+                  "statement_day"]
+
+    def __init__(self, *args, **kwargs):
+        super().__init__(*args, **kwargs)
+        if self.instance.smtp_password_enc:
+            self.fields["smtp_password"].help_text = "已保存（加密，不回显）；留空表示不修改"
+
+    def clean_statement_day(self):
+        d = self.cleaned_data["statement_day"]
+        if not 1 <= d <= 28:
+            raise ValidationError("请填写 1 到 28")
+        return d
+
+    def save(self, commit=True):
+        obj = super().save(commit=False)
+        if self.cleaned_data.get("clear_password"):
+            obj.smtp_password = ""
+        elif self.cleaned_data.get("smtp_password"):
+            obj.smtp_password = self.cleaned_data["smtp_password"]
+        if commit:
+            obj.save()
+        return obj

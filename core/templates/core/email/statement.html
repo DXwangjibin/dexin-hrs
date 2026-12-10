@@ -1,0 +1,28 @@
+<div style="font-family:-apple-system,'PingFang SC','Microsoft YaHei',sans-serif;font-size:14px;color:#222;max-width:720px">
+<h2 style="color:#1f5fbf">{{ partner }}，您好：以下是 {{ year }} 年 {{ month }} 月收益对账表</h2>
+<table cellpadding="6" style="border-collapse:collapse;border:1px solid #ddd">
+  <tr style="background:#f3f5f8"><th align="left">项目</th><th align="right">本月</th><th align="right">本年累计</th></tr>
+  <tr><td>期初余额</td><td align="right">{{ m.opening }}</td><td align="right">{{ ytd.opening }}</td></tr>
+  <tr><td>贡献收益</td><td align="right">{{ m.contribution }}</td><td align="right">{{ ytd.contribution }}</td></tr>
+  <tr><td>分红收益</td><td align="right">{{ m.dividend }}</td><td align="right">{{ ytd.dividend }}</td></tr>
+  <tr><td>社保公积金超额扣款</td><td align="right">{{ m.social_deduct }}</td><td align="right">{{ ytd.social_deduct }}</td></tr>
+  {% for k, v in m.withdrawals.items %}{% if v %}<tr><td>{{ k.label }}</td><td align="right">{{ v }}</td><td></td></tr>{% endif %}{% endfor %}
+  <tr style="font-weight:bold"><td>期末余额（待分配）</td><td align="right" style="{% if m.closing < 0 %}color:#c0392b{% endif %}">{{ m.closing }}</td><td></td></tr>
+</table>
+{% if m.closing < 0 %}<p style="color:#c0392b">期末余额为负，表示已预支收益。</p>{% endif %}
+
+{% if m.by_project %}
+<h3>本月贡献收益明细</h3>
+<table cellpadding="6" style="border-collapse:collapse;border:1px solid #ddd">
+  {% for prj, amt in m.by_project.items %}<tr><td>{{ prj.code }} {{ prj.name }}</td><td align="right">{{ amt }}</td></tr>{% endfor %}
+</table>
+{% endif %}
+
+<h3>本月流水</h3>
+<table cellpadding="6" style="border-collapse:collapse;border:1px solid #ddd">
+  <tr style="background:#f3f5f8"><th align="left">日期</th><th align="left">类型</th><th align="left">说明</th><th align="right">金额</th><th align="right">余额</th></tr>
+  {% for r in ledger.rows %}<tr><td>{{ r.entry.date|date:"Y-m-d" }}</td><td>{{ r.entry.get_kind_display }}</td><td>{{ r.entry.note }}</td><td align="right">{{ r.entry.amount }}</td><td align="right">{{ r.balance }}</td></tr>
+  {% empty %}<tr><td colspan="5">本月无流水</td></tr>{% endfor %}
+</table>
+<p style="color:#888">附件为本月账户流水 Excel。如有疑问请联系 GL。系统地址：{{ site_url }}</p>
+</div>

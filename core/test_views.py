@@ -129,7 +129,7 @@ class ViewTest(TestCase):
         self.assertEqual(CompanyEntry.objects.count(), 1)
         data = {"partner_base": "7000", "staff_base": "5000", "social_company_rate": "0.26",
                 "social_personal_rate": "0.08", "fund_company_rate": "0.1", "fund_personal_rate": "0.1",
-                "retain_ratio": "0"}
+                "retain_ratio": "0", "smtp_security": "ssl", "statement_day": "5"}
         self.client.post(reverse("settings"), data)
         self.assertEqual(SystemSetting.get().social_self_rate, D("0.34"))
 

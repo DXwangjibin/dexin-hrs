@@ -53,6 +53,7 @@
   <a href="{% url 'settlements' %}" {% if n == 'settlements' %}class="on"{% endif %}>季度结算</a>
   <a href="{% url 'report_projects' %}" {% if n == 'report_projects' %}class="on"{% endif %}>项目报表</a>
   <a href="{% url 'report_partners' %}" {% if n == 'report_partners' %}class="on"{% endif %}>合伙人报表</a>
+  <a href="{% url 'statements' %}" {% if n == 'statements' %}class="on"{% endif %}>对账邮件</a>
   <a href="{% url 'expense_list' %}" {% if 'expense_' in n %}class="on"{% endif %}>固定费用</a>
   <a href="{% url 'company_list' %}" {% if 'company_' in n %}class="on"{% endif %}>公司账户</a>
   <a href="{% url 'rule_list' %}" {% if 'rule_' in n %}class="on"{% endif %}>规则</a>
