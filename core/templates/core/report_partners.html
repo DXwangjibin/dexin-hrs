@@ -1,0 +1,18 @@
+{% extends "core/base.html" %}
+{% block content %}
+<h1>合伙人维度报表</h1>
+{% with export=1 %}{% include "core/_period.html" %}{% endwith %}
+<div class="card"><table>
+  <tr><th>姓名</th>{% for p in projects %}<th class="num">{{ p.code }}</th>{% endfor %}
+    <th class="num">贡献收益</th><th class="num">分红收益</th><th class="num">收益合计</th><th class="num">社保扣款</th><th class="num">提取</th><th class="num">期末余额</th></tr>
+  {% for r in rows %}
+  <tr class="link" onclick="location='{% url 'account_detail' r.partner.pk %}'">
+    <td>{{ r.partner }}</td>{% for c in r.project_cells %}<td class="num">{{ c }}</td>{% endfor %}
+    <td class="num">{{ r.contribution }}</td><td class="num">{{ r.dividend }}</td><td class="num"><b>{{ r.income_total }}</b></td>
+    <td class="num">{{ r.social_deduct }}</td><td class="num">{{ r.withdraw_total }}</td>
+    <td class="num {% if r.closing < 0 %}neg{% endif %}"><b>{{ r.closing }}</b></td>
+  </tr>
+  {% endfor %}
+</table></div>
+<p class="help">各项目列为该期间的贡献收益。分红收益为期间内季度结算实际分到的金额（已扣固定费用）。</p>
+{% endblock %}

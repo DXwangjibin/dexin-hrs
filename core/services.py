@@ -155,7 +155,7 @@ def quarter_pool(year: int, quarter: int) -> Decimal:
 
 def quarter_expenses(year: int, quarter: int) -> Decimal:
     start, end = quarter_range(year, quarter)
-    return FixedExpense.objects.filter(date__range=(start, end)).aggregate(s=Sum("amount"))["s"] or ZERO
+    return q2(FixedExpense.objects.filter(date__range=(start, end)).aggregate(s=Sum("amount"))["s"] or ZERO)
 
 
 def _dividend_partners():
@@ -170,7 +170,7 @@ def company_balance(until: dt.date | None = None) -> Decimal:
     qs = CompanyEntry.objects.all()
     if until:
         qs = qs.filter(date__lte=until)
-    return qs.aggregate(s=Sum("amount"))["s"] or ZERO
+    return q2(qs.aggregate(s=Sum("amount"))["s"] or ZERO)
 
 
 @transaction.atomic
@@ -302,7 +302,7 @@ def balance(partner: Partner, until: dt.date | None = None) -> Decimal:
     qs = partner.entries.all()
     if until:
         qs = qs.filter(date__lte=until)
-    return qs.aggregate(s=Sum("amount"))["s"] or ZERO
+    return q2(qs.aggregate(s=Sum("amount"))["s"] or ZERO)
 
 
 def project_report(project: Project) -> dict:
@@ -363,3 +363,70 @@ def partner_report(partner: Partner, start: dt.date, end: dt.date) -> dict:
         "withdrawals": {k: sums[k] for k in AccountEntry.WITHDRAW_KINDS},
         "closing": balance(partner, end),
     }
+
+
+# ---------------------------------------------------------------- 结算预览与汇总报表
+
+
+def preview_quarter(year: int, quarter: int) -> dict:
+    """结算前预览，不写数据。已结算的季度返回结算记录。"""
+    st = DividendSettlement.objects.filter(year=year, quarter=quarter, reversed=False).first()
+    if st:
+        shares = [(e.partner, e.amount) for e in st.accountentry_set.select_related("partner").order_by("partner_id")]
+        return {"year": year, "quarter": quarter, "pool": st.pool, "expenses": st.expenses, "result": st.result,
+                "retained": st.retained, "company_covered": st.company_covered, "distributed": st.distributed,
+                "shares": shares, "company_before": company_balance(quarter_range(year, quarter)[1])
+                + st.company_covered - st.retained}
+    _, end = quarter_range(year, quarter)
+    pool, expenses = quarter_pool(year, quarter), quarter_expenses(year, quarter)
+    result = pool - expenses
+    retained = covered = ZERO
+    if result > 0:
+        retained = q2(result * SystemSetting.get().retain_ratio)
+    elif result < 0:
+        covered = min(-result, max(ZERO, company_balance(end)))
+    distributed = result - retained + covered
+    shares = split(distributed, [(p, p.share_ratio) for p in _dividend_partners()]) if distributed else []
+    return {"year": year, "quarter": quarter, "pool": pool, "expenses": expenses, "result": result,
+            "retained": retained, "company_covered": covered, "distributed": distributed, "shares": shares,
+            "company_before": company_balance(end)}
+
+
+def projects_summary() -> dict:
+    """项目维度汇总：每个项目 × 每人（贡献收益、分红收益参考）。"""
+    people = list(Partner.objects.filter(active=True).order_by("id"))
+    rows = []
+    for project in Project.objects.select_related("rule").order_by("code"):
+        rep = project_report(project)
+        received = sum((s["stage"].received_amount for s in rep["stages"] if s["stage"].received_date), ZERO)
+        cells = {r["partner"].id: r for r in rep["partners"]}
+        rows.append({"project": project, "received": received, "cells": [cells[p.id] for p in people],
+                     "contribution": sum((c["contribution"] for c in cells.values()), ZERO),
+                     "dividend_est": sum((c["dividend_est"] for c in cells.values()), ZERO)})
+    return {"people": people, "rows": rows}
+
+
+def partners_summary(start: dt.date, end: dt.date) -> dict:
+    """合伙人维度汇总：每人（各项目贡献收益、分红收益、扣款、提取、余额）。"""
+    people = list(Partner.objects.order_by("-active", "id"))
+    reports = [partner_report(p, start, end) for p in people]
+    projects = sorted({prj for r in reports for prj in r["by_project"]}, key=lambda x: x.code)
+    for r in reports:
+        r["project_cells"] = [r["by_project"].get(prj, ZERO) for prj in projects]
+        r["withdraw_total"] = sum(r["withdrawals"].values(), ZERO)
+    return {"start": start, "end": end, "projects": projects, "rows": reports}
+
+
+def ledger(partner: Partner, start: dt.date | None = None, end: dt.date | None = None) -> dict:
+    """账户流水（带滚动余额）。"""
+    opening = balance(partner, start - dt.timedelta(days=1)) if start else ZERO
+    qs = partner.entries.select_related("stage__project", "role").order_by("date", "id")
+    if start:
+        qs = qs.filter(date__gte=start)
+    if end:
+        qs = qs.filter(date__lte=end)
+    run, rows = opening, []
+    for e in qs:
+        run += e.amount
+        rows.append({"entry": e, "balance": run})
+    return {"opening": opening, "rows": rows, "closing": run}

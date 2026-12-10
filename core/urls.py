@@ -1,6 +1,7 @@
 from django.urls import path
 
 from . import views as v
+from . import views_finance as fv
 
 urlpatterns = [
     path("", v.Home.as_view(), name="home"),
@@ -22,4 +23,13 @@ urlpatterns = [
     path("company/", v.CompanyList.as_view(), name="company_list"),
     path("company/new/", v.CompanyCreate.as_view(), name="company_create"),
     path("settings/", v.SettingUpdate.as_view(), name="settings"),
+    path("settlements/", fv.SettlementPage.as_view(), name="settlements"),
+    path("settlements/settle/", fv.SettleAction.as_view(), name="settle"),
+    path("settlements/<int:pk>/reverse/", fv.ReverseAction.as_view(), name="settlement_reverse"),
+    path("accounts/", fv.AccountList.as_view(), name="account_list"),
+    path("accounts/<int:pk>/", fv.AccountDetail.as_view(), name="account_detail"),
+    path("accounts/<int:pk>/export/", fv.LedgerExport.as_view(), name="ledger_export"),
+    path("withdrawals/monthly/", fv.MonthlyWithdraw.as_view(), name="monthly_withdraw"),
+    path("reports/projects/", fv.ProjectReport.as_view(), name="report_projects"),
+    path("reports/partners/", fv.PartnerReport.as_view(), name="report_partners"),
 ]

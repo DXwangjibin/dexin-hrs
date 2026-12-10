@@ -1,0 +1,17 @@
+{% extends "core/base.html" %}
+{% block content %}
+<h1>项目维度报表 <a class="btn ghost" href="?export=1">导出 Excel</a></h1>
+<div class="hint">贡献收益按阶段实际到账计算；分红收益（参考）= 项目股东池 × 持股份额，未扣固定费用，实际分红以季度结算为准。点项目看各阶段明细。</div>
+<div class="card"><table>
+  <tr><th rowspan="2">项目</th><th rowspan="2">业务类型</th><th rowspan="2" class="num">合同额</th><th rowspan="2" class="num">已到账</th>
+    {% for p in people %}<th colspan="3" style="text-align:center;border-left:1px solid #eee">{{ p }}</th>{% endfor %}</tr>
+  <tr>{% for p in people %}<th class="num" style="border-left:1px solid #eee">贡献</th><th class="num">分红(参考)</th><th class="num">合计</th>{% endfor %}</tr>
+  {% for r in rows %}
+  <tr class="link" onclick="location='{% url 'project_detail' r.project.pk %}'">
+    <td>{{ r.project.code }} {{ r.project.name }}</td><td>{{ r.project.rule }}</td>
+    <td class="num">{{ r.project.contract_amount }}</td><td class="num">{{ r.received }}</td>
+    {% for c in r.cells %}<td class="num" style="border-left:1px solid #eee">{{ c.contribution }}</td><td class="num">{{ c.dividend_est }}</td><td class="num"><b>{{ c.total }}</b></td>{% endfor %}
+  </tr>
+  {% empty %}<tr><td colspan="4" style="color:#999">暂无项目</td></tr>{% endfor %}
+</table></div>
+{% endblock %}
