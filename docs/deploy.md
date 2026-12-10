@@ -1,68 +1,96 @@
-# 部署说明
+# Linux 部署说明
 
-系统是 Python + Django + SQLite，单机即可运行，Linux 和 Windows 都支持。需要 Python 3.11 及以上。
+适用于 Ubuntu 22.04+ / Debian 12+ / Rocky、AlmaLinux、CentOS Stream 9 等，需要 Python 3.11 及以上。
+数据库是 SQLite（一个文件），不需要另装数据库。
 
-## 1. 安装
+## 1. 一键安装
+
+在服务器上用 root 执行：
 
 ```bash
-git clone https://github.com/DXwangjibin/dexin-hrs.git && cd dexin-hrs
-python3 -m venv .venv
-source .venv/bin/activate          # Windows: .venv\Scripts\activate
+git clone https://github.com/DXwangjibin/dexin-hrs.git /tmp/dexin-hrs
+sudo bash /tmp/dexin-hrs/deploy/install_linux.sh
+```
+
+可选参数（环境变量）：`HRS_PORT`（默认 8000）、`HRS_HOST`（访问 IP 或域名，默认本机第一个 IP）、
+`HRS_APP_DIR`（默认 `/opt/dexin-hrs`）、`HRS_BACKUP_DIR`（默认 `/var/backups/dexin-hrs`）。
+
+脚本会完成：
+
+| 步骤 | 结果 |
+|---|---|
+| 系统依赖 | python3、venv、sqlite3、git、curl（apt / dnf / yum 自动识别） |
+| 用户和目录 | 运行用户 `hrs`，程序在 `/opt/dexin-hrs` |
+| 配置 | 首次生成 `/opt/dexin-hrs/.env`，含随机密钥，权限 600 |
+| 数据库 | 迁移建表，写入四类业务规则和默认系统参数 |
+| 服务 | systemd 服务 `dexin-hrs`，开机自启，异常自动重启 |
+| 定时任务 | `/etc/cron.d/dexin-hrs`：每天 9:00 检查发送对账表；每天 2:00 备份数据库，保留 30 天 |
+
+装完后创建管理员：
+
+```bash
+cd /opt/dexin-hrs && sudo runuser -u hrs -- .venv/bin/python manage.py createsuperuser
+```
+
+防火墙放行端口：`ufw allow 8000/tcp`，或 `firewall-cmd --add-port=8000/tcp --permanent && firewall-cmd --reload`。
+然后浏览器打开 `http://服务器IP:8000`。
+
+## 2. 首次使用
+
+1. 管理员登录 `/admin/`，在“组”里新建名为 **GL** 的组；给各合伙人建登录账号，GL 加入该组（可编辑），其他人不加（只读）。
+2. 系统参数：核对社保公积金基数和比例；填写 SMTP（授权码加密保存），点“发送测试邮件”验证。
+3. 人员：录入合伙人和非合伙人，填写邮箱，关联登录账号。
+4. 公司账户：录入一笔“初始余额”。
+5. 录入项目、付款阶段和分工。
+
+## 3. 日常运维
+
+```bash
+systemctl status dexin-hrs          # 服务状态
+journalctl -u dexin-hrs -n 100      # 服务日志
+tail -f /opt/dexin-hrs/logs/statements.log   # 对账邮件日志
+ls /var/backups/dexin-hrs/          # 数据库备份
+```
+
+**升级：**把新代码拉到任意目录，再跑一次安装脚本即可。脚本保留 `.env`、数据库和日志，自动迁移并重启服务：
+
+```bash
+cd /tmp/dexin-hrs && git pull && sudo bash deploy/install_linux.sh
+```
+
+**恢复备份：**
+
+```bash
+systemctl stop dexin-hrs
+cp /var/backups/dexin-hrs/hrs-2026-12-01.sqlite3 /opt/dexin-hrs/db.sqlite3 && chown hrs:hrs /opt/dexin-hrs/db.sqlite3
+systemctl start dexin-hrs
+```
+
+建议定期把 `/var/backups/dexin-hrs` 再拷到另一台机器或网盘。
+
+## 4. 域名和 https（可选）
+
+参考 `deploy/nginx.conf` 配置 Nginx 反向代理，并按文件开头的说明修改 `.env`，
+把服务监听改为 `127.0.0.1:8000`（编辑 `/etc/systemd/system/dexin-hrs.service` 后 `systemctl daemon-reload && systemctl restart dexin-hrs`）。
+
+## 5. 配置项（/opt/dexin-hrs/.env）
+
+| 变量 | 说明 |
+|---|---|
+| `HRS_SECRET_KEY` | 随机密钥，安装时自动生成。**更换后需要重新填写 SMTP 授权码** |
+| `HRS_ALLOWED_HOSTS` | 允许访问的 IP / 域名，逗号分隔 |
+| `HRS_SITE_URL` | 系统访问地址，写在对账邮件里 |
+| `HRS_CSRF_TRUSTED_ORIGINS`、`HRS_HTTPS` | 使用 https 域名时填写 |
+| `HRS_DB_PATH` | 数据库文件位置 |
+| `HRS_EMAIL_*` | SMTP 兜底配置，页面“系统参数”未填写时使用 |
+
+修改 `.env` 后执行 `systemctl restart dexin-hrs`。
+
+## 附：手动运行（开发或临时试用）
+
+```bash
+python3 -m venv .venv && source .venv/bin/activate
 pip install -r requirements.txt
-cp .env.example .env               # Windows: copy .env.example .env
+python manage.py migrate && python manage.py createsuperuser
+bash deploy/start.sh
 ```
-
-编辑 `.env`：至少设置 `HRS_SECRET_KEY`、`HRS_ALLOWED_HOSTS`、`HRS_SITE_URL`。
-
-```bash
-python manage.py migrate
-python manage.py createsuperuser   # 管理员账号（拥有 GL 权限）
-```
-
-## 2. 启动
-
-- Linux：`bash deploy/start.sh`；长期运行用 systemd，参考 `deploy/dexin-hrs.service`。
-- Windows：运行 `deploy\start.bat`；长期运行可用任务计划程序“开机时运行”，或 NSSM 注册为服务。
-
-默认监听 8000 端口，浏览器打开 `http://服务器IP:8000`。需要 https 或域名时，在前面加 Nginx / IIS 反向代理，并设置 `HRS_CSRF_TRUSTED_ORIGINS`。
-
-## 3. 账号与权限
-
-1. 用管理员登录 `/admin/`，在“组”里新建名为 **GL** 的组。
-2. 新建各合伙人的登录账号；GL 加入 GL 组（可编辑），其他人不加组（只读）。
-3. 在“人员”页面给每人填写邮箱，并可关联登录账号。
-
-## 4. 初始化数据
-
-1. 系统参数：核对社保公积金基数和比例，填写 SMTP（授权码加密保存），点“发送测试邮件”验证。
-2. 公司账户：录入一笔“初始余额”。
-3. 人员、项目、付款阶段、分工，按实际录入。
-
-## 5. 每月对账表邮件
-
-定时任务**每天**运行一次 `send_statements --scheduled`，到“每月发送日”（默认 5 号）发送上月对账表，已发送成功的不会重复，失败的第二天自动重试。
-
-- Linux（crontab -e）：
-  ```
-  0 9 * * * cd /opt/dexin-hrs && .venv/bin/python manage.py send_statements --scheduled >> logs/statements.log 2>&1
-  ```
-- Windows：任务计划程序新建“每天 9:00”任务，运行 `deploy\send_statements.bat`（先建好 `logs` 文件夹）。
-
-也可在“对账邮件”页面手动发送或重发。
-
-## 6. 备份
-
-所有数据在 SQLite 文件里（默认 `db.sqlite3`）。每天复制一份到其他位置即可，例如：
-
-```
-0 2 * * * sqlite3 /opt/dexin-hrs/db.sqlite3 ".backup '/backup/hrs-$(date +\%F).sqlite3'"
-```
-
-注意：更换 `HRS_SECRET_KEY` 后，需要在系统参数里重新填写 SMTP 授权码。
-
-## 7. 升级
-
-```bash
-git pull && pip install -r requirements.txt && python manage.py migrate
-```
-然后重启服务。
