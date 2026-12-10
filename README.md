@@ -27,4 +27,4 @@ python manage.py runserver        # 打开 http://127.0.0.1:8000
 
 数据库路径可用环境变量 `HRS_DB_PATH` 指定，默认项目目录下 `db.sqlite3`。
 
-部署见 [docs/deploy.md](docs/deploy.md)。计算口径见 [docs/rules.md](docs/rules.md)，计算代码在 `core/services.py`。
+Linux 服务器一键部署：`sudo bash deploy/install_linux.sh`，详见 [docs/deploy.md](docs/deploy.md)。计算口径见 [docs/rules.md](docs/rules.md)，计算代码在 `core/services.py`。
