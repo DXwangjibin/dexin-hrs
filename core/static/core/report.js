@@ -33,6 +33,11 @@
       tr.hidden = !shown[g];
     });
     var total = Object.keys(shown).length;
+    var foot = table.tFoot && table.tFoot.rows[0] && table.tFoot.rows[0].cells[0];
+    if (foot) {
+      foot.dataset.label = foot.dataset.label || foot.textContent;
+      foot.textContent = (q || f) ? foot.dataset.label + '（全部，不受筛选影响）' : foot.dataset.label;
+    }
     if (count) count.textContent = (q || f) ? ('显示 ' + n + ' / ' + total) : ('共 ' + total + ' 行');
   }
   function stick() {  // 第二行表头固定在第一行下面
@@ -48,9 +53,18 @@
   if (search) search.addEventListener('input', applyFilter);
   if (filter) filter.addEventListener('change', applyFilter);
   var mine = document.querySelector('[data-mine]');
-  if (mine) mine.addEventListener('change', function () { table.classList.toggle('no-mine', !mine.checked); });
-  var saved = 'all';
-  try { saved = localStorage.getItem(KEY) || 'all'; } catch (e) {}
+  if (mine) {
+    try { mine.checked = localStorage.getItem('report-mine') !== '0'; } catch (e) {}
+    var applyMine = function () {
+      table.classList.toggle('no-mine', !mine.checked);
+      try { localStorage.setItem('report-mine', mine.checked ? '1' : '0'); } catch (e) {}
+    };
+    mine.addEventListener('change', applyMine);
+    applyMine();
+  }
+  // 手机屏默认“简洁”，电脑默认“明细”；用户选过就记住
+  var saved = window.innerWidth < 768 ? 'sum' : 'all';
+  try { saved = localStorage.getItem(KEY) || saved; } catch (e) {}
   applyCols(saved);
   applyFilter();
   window.addEventListener('resize', stick);

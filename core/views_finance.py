@@ -325,7 +325,14 @@ class PartnerReport(LoginRequiredMixin, View):
             return excel.response(excel.people_workbook(data), "人员收益分配.xlsx")
         col_totals = [{k: sum((r["cells"][i][k] for r in data["rows"]), Decimal(0))
                        for k in ("contribution", "dividend_est", "total")} for i in range(len(data["projects"]))]
-        grand = {k: sum((r[k] for r in data["rows"]), Decimal(0)) for k in ("contribution", "dividend_est", "total")}
+        # 账户实得 = 已入账贡献收益 + 季度结算后实发分红（扣过固定费用），与个人主页一致
+        actual = {r["partner"].id: r for r in svc.income_ranking()["rows"]}
+        for r in data["rows"]:
+            a = actual.get(r["partner"].id)
+            r["actual_dividend"] = a["dividend"] if a else Decimal(0)
+            r["actual"] = a["total"] if a else Decimal(0)
+        grand = {k: sum((r[k] for r in data["rows"]), Decimal(0))
+                 for k in ("contribution", "dividend_est", "total", "actual_dividend", "actual")}
         return render(request, "core/report_partners.html",
                       {"title": "人员收益报表", "col_totals": col_totals, "grand": grand, **data})
 

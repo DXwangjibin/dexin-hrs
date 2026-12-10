@@ -7,6 +7,12 @@
   <a class="btn btn-primary" href="{% url 'project_list' %}">{% icon 'cash' 18 %}登记回款</a>
 {% elif me %}<a class="btn" href="{% url 'my_account' %}?tab=rank">{% icon 'trophy' 18 %}我在全员中</a>{% endif %}{% endblock %}
 {% block content %}
+{% if smtp_missing or is_gl and no_email %}
+<div class="alert alert-warning d-flex align-items-center gap-2 mb-3">{% icon 'alert-circle' 18 %}
+  <div class="flex-fill">每月对账邮件{% if smtp_missing %}无法发送：还没有配置发件邮箱（SMTP）{% endif %}{% if smtp_missing and no_email %}；{% endif %}{% if no_email %}{{ no_email }} 名在职人员没有填写邮箱{% endif %}。</div>
+  {% if smtp_missing %}<a class="btn btn-sm" href="{% url 'settings' %}">去配置</a>{% endif %}{% if no_email %}<a class="btn btn-sm" href="{% url 'partner_list' %}">补邮箱</a>{% endif %}
+</div>
+{% endif %}
 <div class="row row-cards mb-3">
   <div class="col-6 col-xl-3"><div class="card card-sm kpi"><div class="card-body">
     <div class="d-flex align-items-center mb-2"><div class="subheader mb-0">合同总额</div><span class="kpi-icon bg-blue-lt ms-auto">{% icon 'briefcase' %}</span></div>
@@ -26,7 +32,7 @@
   <div class="col-6 col-xl-3"><div class="card card-sm kpi"><div class="card-body">
     <div class="d-flex align-items-center mb-2"><div class="subheader mb-0">公司账户余额</div><span class="kpi-icon bg-purple-lt ms-auto">{% icon 'building-bank' %}</span></div>
     <div class="h1">{{ company_balance|money }}</div>
-    <div class="text-secondary small">用于承担季度亏损</div>
+    <div class="text-secondary small">先承担季度亏损；不足部分由合伙人按持股分摊（账户可能为负=预支）</div>
   </div></div></div>
 </div>
 

@@ -7,17 +7,18 @@
 {% endblock %}
 {% block content %}
 <div class="row row-cards mb-3">
-  <div class="col-sm-4"><div class="card card-sm"><div class="card-body"><div class="subheader">贡献收益合计</div><div class="h2 m-0">{{ grand.contribution|money }}</div></div></div></div>
-  <div class="col-sm-4"><div class="card card-sm"><div class="card-body"><div class="subheader">分红收益（参考）合计</div><div class="h2 m-0">{{ grand.dividend_est|money }}</div></div></div></div>
-  <div class="col-sm-4"><div class="card card-sm"><div class="card-body"><div class="subheader">收益合计 · {{ rows|length }} 人 · {{ projects|length }} 个项目</div><div class="h2 m-0">{{ grand.total|money }}</div></div></div></div>
+  <div class="col-6 col-lg-3"><div class="card card-sm"><div class="card-body"><div class="subheader">贡献收益合计</div><div class="h2 m-0">{{ grand.contribution|money }}</div><div class="small text-secondary">{{ rows|length }} 人 · {{ projects|length }} 个项目</div></div></div></div>
+  <div class="col-6 col-lg-3"><div class="card card-sm"><div class="card-body"><div class="subheader">分红预估（项目股东池，未扣费用）</div><div class="h2 m-0">{{ grand.dividend_est|money }}</div><div class="small text-secondary">按项目折算，仅供参考</div></div></div></div>
+  <div class="col-6 col-lg-3"><div class="card card-sm"><div class="card-body"><div class="subheader">实发分红（季度结算后）</div><div class="h2 m-0">{{ grand.actual_dividend|money }}</div><div class="small text-secondary">已扣固定费用、留存</div></div></div></div>
+  <div class="col-6 col-lg-3"><div class="card card-sm border-primary"><div class="card-body"><div class="subheader">账户实得合计</div><div class="h2 m-0 text-primary">{{ grand.actual|money }}</div><div class="small text-secondary">贡献 + 实发分红，与个人主页一致</div></div></div></div>
 </div>
 {% include "core/_report_toolbar.html" with placeholder="搜索人员" me_name=me.name %}
 <div class="card">
   <div class="table-responsive report-scroll">
   <table class="table table-vcenter card-table table-hover report-table">
     <thead>
-    <tr><th rowspan="2" class="sticky-col">人员</th>
-      <th colspan="3" data-span="3" class="text-center border-start th-sum">合计</th>
+    <tr><th rowspan="2" class="sticky-col">人员</th><th rowspan="2" class="num th-actual">账户实得<div class="small fw-normal text-secondary">贡献+实发分红</div></th>
+      <th colspan="3" data-span="3" class="text-center border-start th-sum">项目口径合计<div class="small fw-normal text-secondary">分红为预估</div></th>
       {% for p in projects %}<th colspan="3" data-span="3" class="text-center border-start" title="{{ p.name }}">{{ p.code }}<div class="small fw-normal text-secondary text-truncate" style="max-width:12rem">{{ p.name }}</div></th>{% endfor %}</tr>
     <tr>
       <th class="num border-start c-detail">贡献</th><th class="num c-detail">分红(参考)</th><th class="num th-sum">合计</th>
@@ -27,19 +28,20 @@
     {% for r in rows %}
     <tr data-group="{{ r.partner.pk }}" data-text="{{ r.partner.name }} {{ r.partner.get_identity_display }}" class="{% if me and r.partner.pk == me.pk %}row-me{% endif %}">
       <td class="text-nowrap sticky-col"><b>{{ r.partner }}</b> <span class="badge {% if r.partner.is_partner %}bg-blue-lt{% else %}bg-secondary-lt{% endif %} ms-1">{{ r.partner.identity }}</span></td>
+      <td class="num td-actual"><b>{{ r.actual|m0 }}</b></td>
       <td class="num border-start c-detail">{{ r.contribution|m0 }}</td><td class="num text-secondary c-detail">{{ r.dividend_est|m0 }}</td><td class="num td-sum"><b>{{ r.total|m0 }}</b></td>
       {% for c in r.cells %}<td class="num border-start c-detail">{{ c.contribution|m0 }}</td><td class="num text-secondary c-detail">{{ c.dividend_est|m0 }}</td><td class="num"><b>{{ c.total|m0 }}</b></td>{% endfor %}
     </tr>
     {% empty %}<tr><td colspan="99" class="empty">暂无人员</td></tr>{% endfor %}
     </tbody>
     {% if rows %}<tfoot><tr class="total-row">
-      <td class="sticky-col">合计</td>
+      <td class="sticky-col">合计</td><td class="num td-actual">{{ grand.actual|money }}</td>
       <td class="num border-start c-detail">{{ grand.contribution|money }}</td><td class="num c-detail">{{ grand.dividend_est|money }}</td><td class="num td-sum">{{ grand.total|money }}</td>
       {% for c in col_totals %}<td class="num border-start c-detail">{{ c.contribution|money }}</td><td class="num c-detail">{{ c.dividend_est|money }}</td><td class="num">{{ c.total|money }}</td>{% endfor %}
     </tr></tfoot>{% endif %}
   </table>
   </div>
-  <div class="card-footer text-secondary small">贡献收益按阶段实际到账计算；分红收益（参考）= 项目股东池 × 持股份额，未扣固定费用，实际分红以季度分红结算为准。与「项目收益报表」是同一组数据，行列互换。</div>
+  <div class="card-footer text-secondary small">“账户实得”是实际记入个人账户的收益（贡献 + 季度结算后实发分红），与个人主页、收益看板一致。其余各列是项目口径：贡献收益按阶段到账计算；分红（参考）= 项目股东池 × 持股份额，未扣固定费用，用于看各项目给每人带来多少收益。</div>
 </div>
 {% endblock %}
 {% block scripts %}<script src="{% static 'core/report.js' %}"></script>{% endblock %}

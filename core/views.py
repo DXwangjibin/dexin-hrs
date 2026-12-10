@@ -26,6 +26,12 @@ from .access import OWN, is_gl, person_of, scope
 # ---------------------------------------------------------------- 通用小工具
 
 
+def mailer_ok() -> bool:
+    from .mailer import smtp_config
+
+    return bool(smtp_config().get("host"))
+
+
 def _parse_date(v):
     try:
         return dt.date.fromisoformat(v)
@@ -118,7 +124,9 @@ class Home(LoginRequiredMixin, TemplateView):
             upcoming=m.PaymentStage.objects.filter(received_date=None).select_related("project")
                      .order_by("planned_date", "id")[:6],
             settlements=m.DividendSettlement.objects.filter(reversed=False).order_by("-year", "-quarter")[:4],
-            ranking=svc.income_ranking(dt.date(year, 1, 1), today),
+            ranking=svc.income_ranking(dt.date(year, 1, 1), dt.date(year, 12, 31)),
+            smtp_missing=is_gl(self.request.user) and not mailer_ok(),
+            no_email=m.Partner.objects.filter(active=True, email="").count(),
         )
         return ctx
 
@@ -729,8 +737,9 @@ class MyAccount(LoginRequiredMixin, View):
         tab = request.GET.get("tab") if request.GET.get("tab") in self.TABS else ""
         if not tab:
             tab = "ledger" if (start or end) else ("projects" if panel else "overview")
-        rep = svc.partner_report(p, dt.date(2000, 1, 1), today)
-        year_rep = svc.partner_report(p, dt.date(today.year, 1, 1), today)
+        year_end = dt.date(today.year, 12, 31)  # 季度分红记在季末，提前结算时日期可能晚于今天
+        rep = svc.partner_report(p, dt.date(2000, 1, 1), max(today, year_end))
+        year_rep = svc.partner_report(p, dt.date(today.year, 1, 1), year_end)
         S = m.ProjectAssignment.Status
         mine = list(p.projectassignment_set.select_related("project__rule", "role").order_by("-id"))
         joined = {a.project_id for a in mine if a.status in (S.PENDING, S.CONFIRMED)}
@@ -760,22 +769,29 @@ class MyAccount(LoginRequiredMixin, View):
         # 近 12 个月收益趋势：本人 vs 全员人均
         trend = svc.monthly_income(p, 12, today)
         avg = svc.monthly_income(None, 12, today)
-        peak = max([max(t["total"], a["total"], Decimal(0)) for t, a in zip(trend, avg)] or [0]) or 1
+        # 正值画在零轴上方，负值（亏损分摊）画在零轴下方
+        pos_peak = max([max(max(t["contribution"], 0) + max(t["dividend"], 0), a["total"], Decimal(0))
+                        for t, a in zip(trend, avg)] or [0])
+        neg_peak = max([-min(t["dividend"], 0) - min(t["contribution"], 0) for t in trend] or [0])
+        scale = (pos_peak + neg_peak) or 1
+        chart = {"pos": int(pos_peak * 100 / scale) if pos_peak else (0 if neg_peak else 100),
+                 "neg": int(neg_peak * 100 / scale)}
         for t, a in zip(trend, avg):
-            t["h_c"] = int(max(t["contribution"], 0) * 100 / peak)
-            t["h_d"] = int(max(t["dividend"], 0) * 100 / peak)
+            t["h_c"] = int(max(t["contribution"], 0) * 100 / (pos_peak or 1))
+            t["h_d"] = int(max(t["dividend"], 0) * 100 / (pos_peak or 1))
+            t["h_neg"] = int((-min(t["dividend"], 0) - min(t["contribution"], 0)) * 100 / (neg_peak or 1))
             t["avg"] = a["total"]
-            t["h_avg"] = int(max(a["total"], 0) * 100 / peak)
+            t["h_avg"] = int(max(a["total"], 0) * 100 / (pos_peak or 1))
 
         # 我在全员中（激励）：本年 / 累计
         rng = "all" if request.GET.get("range") == "all" else "year"
-        ranking = svc.income_ranking(None if rng == "all" else dt.date(today.year, 1, 1), today)
+        ranking = svc.income_ranking(None if rng == "all" else dt.date(today.year, 1, 1), max(today, year_end))
         pos = svc.my_position(ranking, p)
         anonymous = scope(request.user) == OWN  # 只看本人的账号：其他人匿名显示
         for r in ranking["rows"]:
             r["me"] = r["partner"].id == p.id
             r["label"] = r["partner"].name if (r["me"] or not anonymous) else f"成员 {r['rank']}"
-        year_ranking = ranking if rng == "year" else svc.income_ranking(dt.date(today.year, 1, 1), today)
+        year_ranking = ranking if rng == "year" else svc.income_ranking(dt.date(today.year, 1, 1), year_end)
         year_pos = pos if rng == "year" else svc.my_position(year_ranking, p)
 
         ctx = {
@@ -785,7 +801,7 @@ class MyAccount(LoginRequiredMixin, View):
             "my_projects": my_projects, "open_projects": open_projects, "my_requests": my_requests,
             "to_review": to_review, "panel": panel, "tab": tab,
             "sources": [{"project": prj, "amount": a, "bar": int(abs(a) * 100 / src_max)} for prj, a in sources[:6]],
-            "trend": trend, "ranking": ranking, "pos": pos, "range": rng, "anonymous": anonymous,
+            "trend": trend, "chart": chart, "ranking": ranking, "pos": pos, "range": rng, "anonymous": anonymous,
             "year_pos": year_pos,
             "pending_count": len(to_review) + sum(1 for a in my_requests if a.status == S.PENDING),
         }

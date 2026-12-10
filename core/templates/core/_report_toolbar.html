@@ -7,8 +7,8 @@
     <option value="">全部业务类型</option>{% for r in rules %}<option>{{ r }}</option>{% endfor %}
   </select>{% endif %}
   <div class="btn-group" role="group" aria-label="列">
-    <button type="button" class="btn" data-cols="sum">只看合计</button>
-    <button type="button" class="btn" data-cols="all">贡献 / 分红 / 合计</button>
+    <button type="button" class="btn" data-cols="sum" title="每人只显示合计列">简洁</button>
+    <button type="button" class="btn" data-cols="all" title="每人显示贡献、分红、合计三列">明细</button>
   </div>
   {% if me_name %}<label class="form-check form-switch m-0 ms-1"><input class="form-check-input" type="checkbox" data-mine checked><span class="form-check-label">突出显示我</span></label>{% endif %}
   <span class="ms-auto text-secondary small" data-report-count></span>

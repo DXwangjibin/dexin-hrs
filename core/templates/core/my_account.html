@@ -66,7 +66,6 @@
 
   <p class="report-lead">
     {{ year }} 年你共获得收益 <b>{{ year_rep.income_total|amount }}</b> 元，其中贡献收益 {{ year_rep.contribution|amount }} 元{% if partner.is_partner %}、分红收益 {{ year_rep.dividend|amount }} 元{% endif %}{% if year_pos and year_pos.total > 0 %}，占全员收益的 <b>{{ year_pos.share|pct1 }}</b>，排名第 <b>{{ year_pos.rank }}</b> / {{ year_pos.count }}{% endif %}。
-    当前账户余额 <b>{{ balance|amount }}</b> 元{% if balance < 0 %}（已预支）{% endif %}。
   </p>
 
   <section class="report-section">
@@ -85,17 +84,18 @@
       <small class="d-flex gap-3"><span><i class="lg-dot bg-primary"></i>贡献</span>{% if partner.is_partner %}<span><i class="lg-dot bg-teal"></i>分红</span>{% endif %}<span><i class="lg-dot lg-line"></i>全员人均</span></small></h2>
     <div class="bar-chart">
       {% for t in trend %}
-      <div class="bar-col" title="{{ t.year }}年{{ t.month }}月：本人 {{ t.total|amount }}，全员人均 {{ t.avg|amount }}">
-        <div class="bar-stack">
+      <div class="bar-col" title="{{ t.year }}年{{ t.month }}月：本人 {{ t.total|amount }}（贡献 {{ t.contribution|amount }}，分红 {{ t.dividend|amount }}），全员人均 {{ t.avg|amount }}">
+        <div class="bar-stack" style="flex:{{ chart.pos }} 1 0">
           <div class="bar-avg" style="bottom:{{ t.h_avg }}%"></div>
           <div class="bar bar-d" style="height:{{ t.h_d }}%"></div>
           <div class="bar bar-c" style="height:{{ t.h_c }}%"></div>
         </div>
+        {% if chart.neg %}<div class="bar-neg-area" style="flex:{{ chart.neg }} 1 0"><div class="bar bar-neg" style="height:{{ t.h_neg }}%"></div></div>{% endif %}
         <div class="bar-label">{{ t.label }}</div>
       </div>
       {% endfor %}
     </div>
-    <div class="report-note">按入账月份统计；季度分红记在季末月份，分红为负（亏损分摊）时柱高按 0 显示，金额见悬停提示与账户流水。</div>
+    <div class="report-note">按入账月份统计；季度分红记在季末月份。零轴以下的红色部分是亏损分摊（负分红）。</div>
   </section>
 
   <section class="report-section">
@@ -140,7 +140,7 @@
       <thead><tr><th>日期</th><th>类型</th><th>来源 / 说明</th><th class="num">金额</th></tr></thead>
       <tbody>
       {% for r in ledger.rows|slice:"-6:" reversed %}{% with e=r.entry %}
-      <tr><td class="text-nowrap">{{ e.date|date:"Y-m-d" }}</td><td>{{ e.get_kind_display }}</td>
+      <tr><td class="text-nowrap">{{ e.date|date:"m-d" }}</td><td class="text-nowrap">{{ e.get_kind_display }}</td>
         <td class="text-secondary">{{ e.note|truncatechars:36 }}</td>
         <td class="num">{% if e.amount > 0 %}<span class="amt-pos">+{{ e.amount|amount }}</span>{% else %}{{ e.amount|money }}{% endif %}</td></tr>
       {% endwith %}{% empty %}<tr><td colspan="4" class="empty">暂无流水</td></tr>{% endfor %}
@@ -286,7 +286,7 @@
     <div class="flex-fill">
       <div class="report-kicker">全员收益对比</div>
       <h1>我在全员中 · {% if range == 'all' %}累计{% else %}{{ year }} 年{% endif %}</h1>
-      <div class="report-meta">收益 = 已入账的贡献收益 + 分红收益（与账户流水一致，不含提取和扣款）{% if anonymous %}；其他成员匿名显示{% endif %}</div>
+      <div class="report-meta">收益 = 已入账的贡献收益 + 分红收益（与账户流水一致，不含提取和扣款）{% if anonymous %}；其他成员匿名，只显示合计{% endif %}</div>
     </div>
     <div class="btn-group" data-print-hide>
       <a class="btn btn-sm {% if range == 'year' %}btn-primary{% endif %}" href="?tab=rank">{{ year }} 年</a>
@@ -329,8 +329,9 @@
       <tr class="{% if r.me %}rank-me{% endif %}">
         <td class="text-center">{% if r.rank <= 3 and r.total > 0 %}<span class="medal medal-{{ r.rank }}">{{ r.rank }}</span>{% else %}{{ r.rank }}{% endif %}</td>
         <td class="text-nowrap">{{ r.label }}{% if r.me %} <span class="badge bg-primary-lt">我</span>{% endif %}</td>
+        {% if anonymous and not r.me %}<td class="num zero">–</td><td class="num zero">–</td>{% else %}
         <td class="num">{{ r.contribution|m0 }}</td>
-        <td class="num">{{ r.dividend|m0 }}</td>
+        <td class="num">{{ r.dividend|m0 }}</td>{% endif %}
         <td class="num"><b>{{ r.total|money }}</b></td>
         <td><div class="d-flex align-items-center gap-2"><div class="progress progress-sm flex-fill"><div class="progress-bar {% if r.me %}bg-primary{% else %}bg-secondary{% endif %}" style="width:{{ r.bar }}%"></div></div><span class="small text-secondary num" style="width:3.2rem">{{ r.share|pct1 }}</span></div></td>
       </tr>

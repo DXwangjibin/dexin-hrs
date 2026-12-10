@@ -92,3 +92,15 @@ class HomePageTest(TestCase):
         r = self.client.get(reverse("my_account"), {"start": "2026-01-01", "end": "2026-12-31"})
         self.assertEqual(r.context["tab"], "ledger")
         self.assertContains(r, 'name="tab" value="ledger"')
+
+
+class ReportActualTest(TestCase):
+    def test_people_report_shows_actual_income(self):
+        sample.load()
+        User.objects.create_superuser("admin", password="x")
+        self.client.login(username="admin", password="x")
+        r = self.client.get(reverse("report_partners"))
+        self.assertContains(r, "账户实得")
+        rk = {x["partner"].id: x["total"] for x in svc.income_ranking()["rows"]}
+        for row in r.context["rows"]:
+            self.assertEqual(row["actual"], rk.get(row["partner"].id, 0))

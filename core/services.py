@@ -558,13 +558,18 @@ def monthly_income(partner: Partner | None, months: int = 12, end: dt.date | Non
     end = end or dt.date.today()
     y0, m0 = _month_add(end.year, end.month, -(months - 1))
     start = dt.date(y0, m0, 1)
-    qs = AccountEntry.objects.filter(kind__in=INCOME_KINDS, date__gte=start, date__lte=end)
+    ny, nm = _month_add(end.year, end.month, 1)
+    month_end = dt.date(ny, nm, 1) - dt.timedelta(days=1)  # 含当月月底前入账（如季末分红）
+    qs = AccountEntry.objects.filter(kind__in=INCOME_KINDS, date__gte=start, date__lte=month_end)
     if partner is not None:
         qs = qs.filter(partner=partner)
     buckets = defaultdict(lambda: {AccountEntry.Kind.CONTRIBUTION: ZERO, AccountEntry.Kind.DIVIDEND: ZERO})
     for e in qs.only("date", "kind", "amount"):
         buckets[(e.date.year, e.date.month)][e.kind] += e.amount
-    n = 1 if partner is not None else max(1, Partner.objects.filter(active=True).count())
+    if partner is not None:
+        n = 1
+    else:  # 与排行口径一致：在职人员 + 期间内有收益的离职人员
+        n = max(1, Partner.objects.filter(Q(active=True) | Q(id__in=qs.values("partner_id"))).distinct().count())
     out = []
     for i in range(months):
         y, mth = _month_add(y0, m0, i)

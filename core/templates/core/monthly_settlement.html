@@ -28,7 +28,7 @@
       {% for r in rows %}
       <tr><td><b>{{ r.partner }}</b></td><td class="num">{{ r.balance|money }}</td>
         {% for key in kind_keys %}{% with done=r.done|slice:forloop.counter|last %}
-        <td><input name="{{ r.partner.pk }}-{{ key }}" inputmode="decimal" class="form-control form-control-sm text-end" placeholder="0.00"><div class="small text-secondary text-end mt-1">已录 {{ done|amount }}</div></td>
+        <td><input name="{{ r.partner.pk }}-{{ key }}" inputmode="decimal" class="form-control form-control-sm text-end" placeholder="0.00">{% if done %}<div class="small text-secondary text-end mt-1">已录 {{ done|amount }}</div>{% endif %}</td>
         {% endwith %}{% endfor %}
       </tr>
       {% endfor %}
