@@ -1,0 +1,54 @@
+{% extends "core/base.html" %}
+{% block content %}
+{% with p=object %}
+<h1>{{ p.code }} {{ p.name }}
+  {% if is_gl %}<a class="btn" href="{% url 'project_edit' p.pk %}">编辑</a>
+  <a class="btn ghost" href="{% url 'project_delete' p.pk %}">删除</a>{% endif %}
+</h1>
+<div class="card">
+  业务类型：{{ p.rule }}　合同额：{{ p.contract_amount }}　居间费：{{ p.intermediary_fee }}　分配基数：{{ p.base_amount }}　签订日期：{{ p.sign_date|default:"-" }}
+</div>
+
+<h2>付款阶段与分配</h2>
+<div class="card">
+<table>
+  <tr><th>阶段</th><th class="num">计划金额</th><th>计划日期</th><th class="num">到账金额</th><th>到账日期</th><th class="num">分配基数</th><th class="num">股东池</th><th>贡献人分配</th></tr>
+  {% for row in report.stages %}{% with s=row.stage bd=row.breakdown %}
+  <tr>
+    <td>第{{ s.seq }}期 {{ s.name }}</td><td class="num">{{ s.planned_amount }}</td><td>{{ s.planned_date|default:"-" }}</td>
+    <td class="num">{{ s.received_amount }}</td><td>{{ s.received_date|default:"未到账" }}</td>
+    <td class="num">{{ bd.base }}</td><td class="num">{{ bd.shareholder_pool }}</td>
+    <td>{% for rs in bd.roles %}{{ rs.role.name }} {{ rs.net }}{% if rs.salary_deduct %}（已扣工资 {{ rs.salary_deduct }}）{% endif %}：{% for pp, a in rs.partners %}{{ pp }} {{ a }}{% if not forloop.last %}、{% endif %}{% empty %}<span class="neg">未分工</span>{% endfor %}<br>{% endfor %}</td>
+  </tr>
+  {% endwith %}{% empty %}<tr><td colspan="8" style="color:#999">暂无阶段</td></tr>{% endfor %}
+</table>
+</div>
+
+<h2>各人收益</h2>
+<div class="card">
+<table>
+  <tr><th>姓名</th><th class="num">贡献收益</th><th class="num">分红收益（参考）</th><th class="num">合计</th><th class="num">合同预期贡献</th><th class="num">合同预期分红（参考）</th></tr>
+  {% for r in report.partners %}{% if r.total or r.expected_contribution or r.expected_dividend %}
+  <tr><td>{{ r.partner }}</td><td class="num">{{ r.contribution }}</td><td class="num">{{ r.dividend_est }}</td><td class="num"><b>{{ r.total }}</b></td>
+      <td class="num">{{ r.expected_contribution }}</td><td class="num">{{ r.expected_dividend }}</td></tr>
+  {% endif %}{% endfor %}
+</table>
+<p class="help">分红收益（参考）= 本项目股东池 × 持股份额，未扣固定费用；实际分红以季度结算为准。合同预期按合同额全部回款计算，不扣人员工资。</p>
+</div>
+
+<h2>项目分工</h2>
+<div class="card"><table>
+  <tr><th>角色</th><th>贡献人</th><th class="num">角色内占比</th></tr>
+  {% for a in assignments %}<tr><td>{{ a.role.name }}</td><td>{{ a.partner }}</td><td class="num">{{ a.percent }}</td></tr>
+  {% empty %}<tr><td colspan="3" style="color:#999">未分工</td></tr>{% endfor %}
+</table></div>
+
+{% if salaries %}
+<h2>项目人员工资</h2>
+<div class="card"><table>
+  <tr><th>日期</th><th class="num">金额</th><th>说明</th></tr>
+  {% for s in salaries %}<tr><td>{{ s.date }}</td><td class="num">{{ s.amount }}</td><td>{{ s.note }}</td></tr>{% endfor %}
+</table></div>
+{% endif %}
+{% endwith %}
+{% endblock %}

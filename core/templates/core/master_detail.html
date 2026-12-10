@@ -1,0 +1,39 @@
+{% extends "core/base.html" %}
+{% block content %}
+<h1>{% if object %}{{ title }}：{{ object }}{% else %}{{ title|cut:"编辑" }}（新增）{% endif %}</h1>
+{% if hint %}<div class="hint">{{ hint }}</div>{% endif %}
+<form method="post">{% csrf_token %}
+  <div class="card">{% include "core/_fields.html" %}</div>
+  {% for label, fs in formsets %}
+  <h2>{{ label }}</h2>
+  <div class="card">
+    {{ fs.management_form }}
+    {% if fs.non_form_errors %}<ul class="errorlist">{% for e in fs.non_form_errors %}<li>{{ e }}</li>{% endfor %}</ul>{% endif %}
+    <table data-prefix="{{ fs.prefix }}">
+      <tr>{% for field in fs.empty_form.visible_fields %}<th>{{ field.label }}</th>{% endfor %}</tr>
+      {% for row in fs %}
+      <tr>
+        {% for field in row.visible_fields %}<td>{{ field }}{{ field.errors }}</td>{% endfor %}
+        {% for h in row.hidden_fields %}{{ h }}{% endfor %}
+      </tr>
+      {% if row.non_field_errors %}<tr><td colspan="99">{{ row.non_field_errors }}</td></tr>{% endif %}
+      {% endfor %}
+    </table>
+    <template id="tpl-{{ fs.prefix }}"><tr>{% for field in fs.empty_form.visible_fields %}<td>{{ field }}</td>{% endfor %}{% for h in fs.empty_form.hidden_fields %}{{ h }}{% endfor %}</tr></template>
+    <button type="button" class="btn ghost" onclick="addRow('{{ fs.prefix }}')" style="margin-top:8px">+ 添加一行</button>
+  </div>
+  {% endfor %}
+  <p>
+    <button class="btn">保存</button>
+    <a class="btn ghost" href="javascript:history.back()">返回</a>
+  </p>
+</form>
+<script>
+function addRow(prefix) {
+  const total = document.getElementById(`id_${prefix}-TOTAL_FORMS`);
+  const html = document.getElementById(`tpl-${prefix}`).innerHTML.replace(/__prefix__/g, total.value);
+  document.querySelector(`table[data-prefix="${prefix}"] tbody`).insertAdjacentHTML('beforeend', html);
+  total.value = +total.value + 1;
+}
+</script>
+{% endblock %}

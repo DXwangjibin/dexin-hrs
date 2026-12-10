@@ -250,7 +250,7 @@ def company_social_cost(person: Partner) -> tuple[Decimal, Decimal]:
     return q2(base * cfg.social_company_rate), q2(base * cfg.fund_company_rate)
 
 
-def _quarter_settled(date: dt.date) -> bool:
+def quarter_settled(date: dt.date) -> bool:
     return DividendSettlement.objects.filter(year=date.year, quarter=(date.month - 1) // 3 + 1, reversed=False).exists()
 
 
@@ -263,7 +263,7 @@ def post_monthly_social(year: int, month: int) -> list[AccountEntry]:
     """
     date = dt.date(year, month, 1)
     people = list(Partner.objects.filter(active=True))
-    if not _quarter_settled(date):
+    if not quarter_settled(date):
         FixedExpense.objects.filter(date=date, auto=True).delete()
         social = sum((company_social_cost(p)[0] for p in people), ZERO)
         fund = sum((company_social_cost(p)[1] for p in people), ZERO)

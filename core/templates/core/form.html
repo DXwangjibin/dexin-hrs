@@ -1,0 +1,13 @@
+{% extends "core/base.html" %}
+{% block content %}
+<h1>{{ title }}</h1>
+{% if hint %}<div class="hint">{{ hint }}</div>{% endif %}
+<form method="post" class="card">{% csrf_token %}
+  {% include "core/_fields.html" %}
+  <p style="margin-top:16px">
+    <button class="btn">保存</button>
+    <a class="btn ghost" href="javascript:history.back()">返回</a>
+    {% if delete_url %}<a class="btn danger" style="float:right" href="{{ delete_url }}">删除</a>{% endif %}
+  </p>
+</form>
+{% endblock %}

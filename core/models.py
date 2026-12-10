@@ -61,6 +61,10 @@ class Partner(models.Model):
         STAFF = "STAFF", "非合伙人"
 
     name = models.CharField("姓名", max_length=50, unique=True)
+    user = models.OneToOneField(
+        "auth.User", null=True, blank=True, on_delete=models.SET_NULL, verbose_name="登录账号",
+        help_text="关联后此人登录可看到自己的账户",
+    )
     share_ratio = models.DecimalField("持股份额", **RATIO, default=0, help_text="0.2 表示 20%")
     identity = models.CharField("身份", max_length=5, choices=Identity.choices)
     email = models.EmailField("邮箱", blank=True)

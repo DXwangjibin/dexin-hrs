@@ -1,0 +1,13 @@
+{% extends "core/base.html" %}
+{% block title %}登录{% endblock %}
+{% block content %}
+<div class="card" style="max-width:360px;margin:80px auto">
+  <h1>德信收益分配 · 登录</h1>
+  <form method="post">{% csrf_token %}
+    {% if form.errors %}<p class="errorlist">用户名或密码错误</p>{% endif %}
+    <p><label>用户名<br>{{ form.username }}</label></p>
+    <p><label>密码<br>{{ form.password }}</label></p>
+    <button class="btn">登录</button>
+  </form>
+</div>
+{% endblock %}

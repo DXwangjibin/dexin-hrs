@@ -1,0 +1,8 @@
+{% extends "core/base.html" %}
+{% block content %}
+<h1>确认删除</h1>
+<form method="post" class="card">{% csrf_token %}
+  <p>确定删除“{{ object }}”吗？此操作不能撤销。</p>
+  <button class="btn danger">删除</button> <a class="btn ghost" href="javascript:history.back()">取消</a>
+</form>
+{% endblock %}
