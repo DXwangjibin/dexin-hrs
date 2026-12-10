@@ -177,7 +177,8 @@ class SettingUpdate(SimpleForm, UpdateView):
         ctx = super().get_context_data(**kw)
         o = self.object
         ctx["hint"] = (f"提高缴费基数时，超额部分个人承担：社保 {o.social_self_rate}，公积金 {o.fund_self_rate}"
-                       "（= 公司比例 + 个人比例）")
+                       "（= 公司比例 + 个人比例）。SMTP 服务器留空则使用服务器 .env 中的配置。")
+        ctx["test_email"] = True
         return ctx
 
 

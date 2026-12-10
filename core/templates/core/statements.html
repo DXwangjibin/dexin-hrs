@@ -1,0 +1,23 @@
+{% extends "core/base.html" %}
+{% block content %}
+<h1>对账表邮件</h1>
+<div class="hint">每月 {{ cfg.statement_day }} 号由定时任务自动发送上月对账表（含账户流水 Excel 附件），已成功发送的不会重复发。
+  当前 SMTP：{% if smtp.host %}{{ smtp.host }}（来源：{{ smtp.source }}，发件人 {{ smtp.from_email }}）{% else %}<span class="neg">未配置</span>，请在系统参数中填写{% endif %}。</div>
+{% if is_gl %}
+<form method="post" class="card">{% csrf_token %}
+  <b>手动发送</b>　年 <input name="year" type="number" value="{{ year }}" style="width:90px"> 月 <input name="month" type="number" min="1" max="12" value="{{ month }}" style="width:60px">
+  <label><input type="checkbox" name="force" value="1"> 已发送过的也重发</label>
+  <div style="margin:8px 0">收件人（不选=全部有邮箱的在职人员）：
+    {% for p in people %}<label style="margin-right:10px"><input type="checkbox" name="partner" value="{{ p.pk }}" {% if not p.email %}disabled{% endif %}> {{ p }}{% if not p.email %}（无邮箱）{% endif %}</label>{% endfor %}
+  </div>
+  <button class="btn">发送</button>
+</form>
+{% endif %}
+<h2>发送记录</h2>
+<div class="card"><table>
+  <tr><th>时间</th><th>人员</th><th>月份</th><th>邮箱</th><th>结果</th></tr>
+  {% for l in logs %}<tr><td>{{ l.sent_at|date:"Y-m-d H:i" }}</td><td>{{ l.partner }}</td><td>{{ l.year }}-{{ l.month|stringformat:"02d" }}</td><td>{{ l.email }}</td>
+    <td>{% if l.ok %}成功{% else %}<span class="neg">失败：{{ l.error|truncatechars:80 }}</span>{% endif %}</td></tr>
+  {% empty %}<tr><td colspan="5" style="color:#999">暂无</td></tr>{% endfor %}
+</table></div>
+{% endblock %}

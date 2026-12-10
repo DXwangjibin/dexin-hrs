@@ -12,6 +12,7 @@ from django.shortcuts import get_object_or_404, redirect, render
 from django.views import View
 
 from . import excel
+from . import mailer
 from . import models as m
 from . import services as svc
 from .views import GLRequired, is_gl
@@ -235,3 +236,47 @@ class LedgerExport(LoginRequiredMixin, View):
         start = _date(request.GET.get("start"), None)
         end = _date(request.GET.get("end"), None)
         return excel.response(excel.ledger_workbook(partner, svc.ledger(partner, start, end)), f"{partner}_账户流水.xlsx")
+
+
+# ---------------------------------------------------------------- 邮件
+
+
+class TestEmail(GLRequired, View):
+    def post(self, request):
+        to = (request.POST.get("to") or "").strip()
+        if not to:
+            messages.error(request, "请填写收件邮箱")
+        else:
+            try:
+                mailer.send_test(to)
+            except Exception as e:  # noqa: BLE001
+                messages.error(request, f"发送失败：{e}")
+            else:
+                messages.success(request, f"测试邮件已发送到 {to}，请查收")
+        return redirect("settings")
+
+
+class StatementPage(LoginRequiredMixin, View):
+    def get(self, request):
+        y, mth = mailer.previous_month(dt.date.today())
+        year, month = _int(request.GET.get("year"), y), _int(request.GET.get("month"), mth)
+        return render(request, "core/statements.html", {
+            "title": "对账表邮件", "year": year, "month": month, "smtp": mailer.smtp_config(),
+            "cfg": m.SystemSetting.get(),
+            "people": m.Partner.objects.filter(active=True).order_by("id"),
+            "logs": m.StatementLog.objects.select_related("partner")[:100],
+        })
+
+    def post(self, request):
+        if not is_gl(request.user):
+            return HttpResponseForbidden("只读用户不能发送")
+        year, month = _int(request.POST.get("year"), 0), _int(request.POST.get("month"), 0)
+        if not (2000 < year < 2100 and 1 <= month <= 12):
+            messages.error(request, "年月不正确")
+            return redirect("statements")
+        ids = [int(x) for x in request.POST.getlist("partner") if x.isdigit()]
+        logs = mailer.send_statements(year, month, force=bool(request.POST.get("force")), partner_ids=ids or None)
+        ok = sum(1 for x in logs if x.ok)
+        (messages.success if ok == len(logs) else messages.error)(
+            request, f"{year}年{month}月对账表：成功 {ok} 人，失败 {len(logs) - ok} 人" + ("（已发送过的已跳过）" if not logs else ""))
+        return redirect(f"/statements/?year={year}&month={month}")

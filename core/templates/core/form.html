@@ -10,4 +10,9 @@
     {% if delete_url %}<a class="btn danger" style="float:right" href="{{ delete_url }}">删除</a>{% endif %}
   </p>
 </form>
+{% if test_email %}
+<form method="post" action="{% url 'test_email' %}" class="card">{% csrf_token %}
+  <b>发送测试邮件</b>（先保存 SMTP 配置）　收件邮箱 <input name="to" type="email" required> <button class="btn ghost">发送</button>
+</form>
+{% endif %}
 {% endblock %}

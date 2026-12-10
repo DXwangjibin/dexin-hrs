@@ -24,6 +24,18 @@ class SystemSetting(models.Model):
         "盈利季度留存比例", **RATIO, default=Decimal("0"), help_text="留存到公司账户，0 表示全额分红"
     )
 
+    # 邮件（留空则使用 .env 中的 HRS_EMAIL_* 配置）
+    smtp_host = models.CharField("SMTP 服务器", max_length=100, blank=True, help_text="如 smtp.exmail.qq.com")
+    smtp_port = models.PositiveIntegerField("SMTP 端口", null=True, blank=True, help_text="SSL 一般 465，TLS 一般 587")
+    smtp_security = models.CharField(
+        "加密方式", max_length=4, choices=[("ssl", "SSL"), ("tls", "STARTTLS"), ("none", "不加密")], default="ssl"
+    )
+    smtp_user = models.CharField("SMTP 账号", max_length=100, blank=True)
+    smtp_password_enc = models.TextField("SMTP 授权码（加密）", blank=True, editable=False)
+    smtp_from = models.CharField("发件人", max_length=150, blank=True, help_text="如 德信收益分配 <hr@example.com>")
+    statement_cc = models.CharField("对账表抄送", max_length=300, blank=True, help_text="多个用逗号分隔")
+    statement_day = models.PositiveSmallIntegerField("每月发送日", default=5)
+
     class Meta:
         verbose_name = verbose_name_plural = "系统参数"
 
@@ -38,6 +50,18 @@ class SystemSetting(models.Model):
     def get(cls) -> "SystemSetting":
         obj, _ = cls.objects.get_or_create(pk=1)
         return obj
+
+    @property
+    def smtp_password(self) -> str:
+        from .crypto import decrypt
+
+        return decrypt(self.smtp_password_enc)
+
+    @smtp_password.setter
+    def smtp_password(self, value: str):
+        from .crypto import encrypt
+
+        self.smtp_password_enc = encrypt(value) if value else ""
 
     @property
     def social_self_rate(self) -> Decimal:
@@ -265,6 +289,22 @@ class CompanyEntry(models.Model):
     class Meta:
         verbose_name = verbose_name_plural = "公司账户流水"
         ordering = ("date", "id")
+
+
+class StatementLog(models.Model):
+    """对账表发送记录，避免重复发送。"""
+
+    partner = models.ForeignKey(Partner, on_delete=models.CASCADE, verbose_name="人员")
+    year = models.PositiveSmallIntegerField("年")
+    month = models.PositiveSmallIntegerField("月")
+    email = models.CharField("收件邮箱", max_length=200)
+    ok = models.BooleanField("成功", default=False)
+    error = models.TextField("错误", blank=True)
+    sent_at = models.DateTimeField("发送时间", auto_now_add=True)
+
+    class Meta:
+        verbose_name = verbose_name_plural = "对账表发送记录"
+        ordering = ("-sent_at",)
 
 
 class AccountEntry(models.Model):
