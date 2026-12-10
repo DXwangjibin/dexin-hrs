@@ -55,6 +55,24 @@ def pct(v):
 
 
 @register.filter
+def m0(v):
+    """报表金额：0 显示为浅色短横，便于一眼看出有数的格子；其余同 money。"""
+    d = _dec(v)
+    if d is not None and d == 0:
+        return mark_safe('<span class="zero">–</span>')
+    return money(v)
+
+
+@register.filter
+def pct1(v):
+    """占比 0.12345 → 12.3%（保留一位小数，排行用）。"""
+    d = _dec(v)
+    if d is None:
+        return v
+    return f"{d * 100:.1f}%"
+
+
+@register.filter
 def ratio(part, whole):
     """进度百分比（0-100 整数），用于进度条。"""
     p, w = _dec(part), _dec(whole)

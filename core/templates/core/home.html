@@ -1,8 +1,18 @@
 {% extends "core/base.html" %}
 {% load ui %}
 {% block pretitle %}<div class="page-pretitle">{% now "Y年n月j日" %}</div>{% endblock %}
-{% block page_title %}综合看板{% endblock %}
+{% block page_title %}收益看板{% endblock %}
+{% block actions %}{% if is_gl %}
+  <a class="btn" href="{% url 'monthly_settlement' %}">{% icon 'calendar' 18 %}月度结算</a>
+  <a class="btn btn-primary" href="{% url 'project_list' %}">{% icon 'cash' 18 %}登记回款</a>
+{% elif me %}<a class="btn" href="{% url 'my_account' %}?tab=rank">{% icon 'trophy' 18 %}我在全员中</a>{% endif %}{% endblock %}
 {% block content %}
+{% if smtp_missing or is_gl and no_email %}
+<div class="alert alert-warning d-flex align-items-center gap-2 mb-3">{% icon 'alert-circle' 18 %}
+  <div class="flex-fill">每月对账邮件{% if smtp_missing %}无法发送：还没有配置发件邮箱（SMTP）{% endif %}{% if smtp_missing and no_email %}；{% endif %}{% if no_email %}{{ no_email }} 名在职人员没有填写邮箱{% endif %}。</div>
+  {% if smtp_missing %}<a class="btn btn-sm" href="{% url 'settings' %}">去配置</a>{% endif %}{% if no_email %}<a class="btn btn-sm" href="{% url 'partner_list' %}">补邮箱</a>{% endif %}
+</div>
+{% endif %}
 <div class="row row-cards mb-3">
   <div class="col-6 col-xl-3"><div class="card card-sm kpi"><div class="card-body">
     <div class="d-flex align-items-center mb-2"><div class="subheader mb-0">合同总额</div><span class="kpi-icon bg-blue-lt ms-auto">{% icon 'briefcase' %}</span></div>
@@ -22,11 +32,35 @@
   <div class="col-6 col-xl-3"><div class="card card-sm kpi"><div class="card-body">
     <div class="d-flex align-items-center mb-2"><div class="subheader mb-0">公司账户余额</div><span class="kpi-icon bg-purple-lt ms-auto">{% icon 'building-bank' %}</span></div>
     <div class="h1">{{ company_balance|money }}</div>
-    <div class="text-secondary small">用于承担季度亏损</div>
+    <div class="text-secondary small">先承担季度亏损；不足部分由合伙人按持股分摊（账户可能为负=预支）</div>
   </div></div></div>
 </div>
 
 <div class="row row-cards mb-3">
+  <div class="col-lg-7">
+    <div class="card h-100">
+      <div class="card-header"><h3 class="card-title">{{ year }} 年全员收益</h3>
+        <div class="card-actions small text-secondary">合计 <b class="text-body">{{ ranking.total|money }}</b> · 人均 {{ ranking.average|amount }}</div></div>
+      <div class="table-responsive">
+      <table class="table table-vcenter card-table rank-table">
+        <thead><tr><th class="w-1">名次</th><th>成员</th><th class="num d-none d-md-table-cell">贡献</th><th class="num d-none d-md-table-cell">分红</th><th class="num">合计</th><th style="width:26%">占比</th></tr></thead>
+        <tbody>
+        {% for r in ranking.rows %}
+        <tr class="{% if me and r.partner.id == me.id %}rank-me{% endif %}">
+          <td class="text-center">{% if r.rank <= 3 and r.total > 0 %}<span class="medal medal-{{ r.rank }}">{{ r.rank }}</span>{% else %}{{ r.rank }}{% endif %}</td>
+          <td class="text-nowrap">{{ r.partner }}{% if not r.partner.is_partner %} <span class="badge bg-secondary-lt">员工</span>{% endif %}</td>
+          <td class="num d-none d-md-table-cell">{{ r.contribution|money }}</td>
+          <td class="num d-none d-md-table-cell">{{ r.dividend|money }}</td>
+          <td class="num"><b>{{ r.total|money }}</b></td>
+          <td><div class="d-flex align-items-center gap-2"><div class="progress progress-sm flex-fill"><div class="progress-bar" style="width:{{ r.bar }}%"></div></div><span class="small text-secondary num" style="width:3.2rem">{{ r.share|pct1 }}</span></div></td>
+        </tr>
+        {% empty %}<tr><td colspan="6" class="empty">暂无收益</td></tr>{% endfor %}
+        </tbody>
+      </table>
+      </div>
+      <div class="card-footer text-secondary small">收益 = 已入账的贡献收益 + 分红收益；每期回款到账即自动计算并记入个人账户。</div>
+    </div>
+  </div>
   <div class="col-lg-5">
     <div class="card h-100">
       <div class="card-header"><h3 class="card-title">本季度分红（{{ year }}Q{{ quarter }} 预估）</h3></div>
@@ -41,10 +75,13 @@
         <div class="progress progress-sm mb-2"><div class="progress-bar {% if a < 0 %}bg-danger{% endif %}" style="width:{{ p.share_ratio|ratio:1 }}%"></div></div>
         {% empty %}<div class="empty py-3">本季度暂无可分配金额</div>{% endfor %}
       </div>
-      <div class="card-footer text-secondary small">按当前已到账和已录固定费用估算，实际以“季度结算”为准。</div>
+      <div class="card-footer text-secondary small">按当前已到账和已录固定费用估算，实际以“季度分红”结算为准。</div>
     </div>
   </div>
-  <div class="col-lg-7">
+</div>
+
+<div class="row row-cards mb-3">
+  <div class="col-lg-5">
     <div class="card h-100">
       <div class="card-header"><h3 class="card-title">各合伙人账户余额</h3>
         <div class="card-actions"><span class="text-secondary small me-2">合计</span><b>{{ balance_total|money }}</b></div></div>
@@ -61,12 +98,8 @@
         </tbody>
       </table>
       </div>
-      <div class="card-footer text-secondary small">个人流水、提取和冲正在“人员账户”里查看。</div>
     </div>
   </div>
-</div>
-
-<div class="row row-cards">
   <div class="col-lg-7">
     <div class="card h-100">
       <div class="card-header"><h3 class="card-title">项目回款情况</h3></div>
@@ -84,11 +117,13 @@
         </tbody>
       </table>
       </div>
-      <div class="card-footer text-secondary small">项目阶段与分配明细在“项目管理”里查看。</div>
     </div>
   </div>
-  <div class="col-lg-5">
-    <div class="card mb-3">
+</div>
+
+<div class="row row-cards">
+  <div class="col-lg-6">
+    <div class="card h-100">
       <div class="card-header"><h3 class="card-title">待回款阶段</h3></div>
       <div class="list-group list-group-flush">
         {% for s in upcoming %}
@@ -99,8 +134,10 @@
         {% empty %}<div class="list-group-item empty">没有待回款的阶段</div>{% endfor %}
       </div>
     </div>
-    <div class="card">
-      <div class="card-header"><h3 class="card-title">最近结算</h3></div>
+  </div>
+  <div class="col-lg-6">
+    <div class="card h-100">
+      <div class="card-header"><h3 class="card-title">最近季度分红</h3></div>
       <table class="table table-vcenter card-table">
         <tbody>
         {% for s in settlements %}<tr><td><b>{{ s }}</b></td><td class="text-secondary small">结余 {{ s.result|money }}</td><td class="num">分配 <b>{{ s.distributed|money }}</b></td></tr>

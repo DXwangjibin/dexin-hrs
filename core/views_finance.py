@@ -54,7 +54,7 @@ class SettlementPage(LoginRequiredMixin, View):
             preview = svc.preview_quarter(year, quarter)
         settlements = m.DividendSettlement.objects.order_by("-year", "-quarter", "-id")
         return render(request, "core/settlements.html", {
-            "title": "季度结算", "year": year, "quarter": quarter, "preview": preview, "settlements": settlements,
+            "title": "季度分红", "year": year, "quarter": quarter, "preview": preview, "settlements": settlements,
             "settled": m.DividendSettlement.objects.filter(year=year, quarter=quarter, reversed=False).exists(),
         })
 
@@ -297,8 +297,23 @@ class ProjectReport(LoginRequiredMixin, View):
         data = svc.projects_summary()
         if request.GET.get("export"):
             return excel.response(excel.projects_workbook(data, by_stage=by_stage), "项目收益分配.xlsx")
+        n = len(data["people"])
+        col_totals = [{k: sum((r["cells"][i][k] for r in data["rows"]), Decimal(0))
+                       for k in ("contribution", "dividend_est", "total")} for i in range(n)]
+        totals = {
+            "contract": sum((r["project"].contract_amount for r in data["rows"]), Decimal(0)),
+            "received": sum((r["received"] for r in data["rows"]), Decimal(0)),
+            "planned": sum((r["planned_total"] for r in data["rows"]), Decimal(0)),
+            "base": sum((r["base_total"] for r in data["rows"]), Decimal(0)),
+            "pool": sum((r["pool_total"] for r in data["rows"]), Decimal(0)),
+        }
+        rules = sorted({r["project"].rule.name for r in data["rows"]})
+        me = getattr(request.user, "partner", None)
+        ids = [p.pk for p in data["people"]]
+        me_index = str(ids.index(me.pk)) if me and me.pk in ids else "-1"
         return render(request, "core/report_projects.html",
-                      {"title": "项目收益报表", "by_stage": by_stage, **data})
+                      {"title": "项目收益报表", "by_stage": by_stage, "col_totals": col_totals,
+                       "totals": totals, "rules": rules, "me_index": me_index, **data})
 
 
 class PartnerReport(LoginRequiredMixin, View):
@@ -308,7 +323,18 @@ class PartnerReport(LoginRequiredMixin, View):
         data = svc.people_summary()
         if request.GET.get("export"):
             return excel.response(excel.people_workbook(data), "人员收益分配.xlsx")
-        return render(request, "core/report_partners.html", {"title": "人员收益报表", **data})
+        col_totals = [{k: sum((r["cells"][i][k] for r in data["rows"]), Decimal(0))
+                       for k in ("contribution", "dividend_est", "total")} for i in range(len(data["projects"]))]
+        # 账户实得 = 已入账贡献收益 + 季度结算后实发分红（扣过固定费用），与个人主页一致
+        actual = {r["partner"].id: r for r in svc.income_ranking()["rows"]}
+        for r in data["rows"]:
+            a = actual.get(r["partner"].id)
+            r["actual_dividend"] = a["dividend"] if a else Decimal(0)
+            r["actual"] = a["total"] if a else Decimal(0)
+        grand = {k: sum((r[k] for r in data["rows"]), Decimal(0))
+                 for k in ("contribution", "dividend_est", "total", "actual_dividend", "actual")}
+        return render(request, "core/report_partners.html",
+                      {"title": "人员收益报表", "col_totals": col_totals, "grand": grand, **data})
 
 
 class LedgerExport(LoginRequiredMixin, View):

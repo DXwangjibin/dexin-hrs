@@ -1,55 +1,158 @@
 {% extends "core/base.html" %}
 {% load ui %}
-{% block page_title %}我的账户{% if partner %} · {{ partner }}{% endif %}{% endblock %}
+{% block pretitle %}<div class="page-pretitle">个人主页</div>{% endblock %}
+{% block page_title %}{% if partner %}{{ partner }}{% else %}我的主页{% endif %}{% endblock %}
 {% block actions %}
   {% if partner and panel != 'initiate' %}<a class="btn btn-primary" href="?panel=initiate">{% icon 'plus' 18 %}发起项目</a>{% endif %}
 {% endblock %}
 {% block content %}
 {% if not partner %}
-<div class="alert alert-warning">当前登录账号还没有关联人员，请联系 GL 在“人员管理”中为您开通账号。</div>
+<div class="alert alert-warning">当前登录账号还没有关联人员，请联系 GL 在“人员与账号”中为您开通。</div>
 {% else %}
 
+{# ---------- 页内面板：发起项目 / 项目详情 ---------- #}
 {% if panel == 'initiate' %}
 <div class="card mb-3"><div class="card-status-top bg-primary"></div>
   <div class="card-header"><h3 class="card-title">发起项目</h3>
-    <div class="card-actions"><a class="btn btn-sm" href="{{ request.path }}">关闭</a></div></div>
+    <div class="card-actions"><a class="btn btn-sm" href="{{ request.path }}?tab=projects">关闭</a></div></div>
   <form method="post">{% csrf_token %}
     <input type="hidden" name="action" value="initiate">
-    <div class="card mb-3">
-      <div class="card-header"><h3 class="card-title">基本信息</h3></div>
-      <div class="card-body">
-        {% include "core/_hint.html" with text="发起后由 GL 审核，审核通过后其他人员才能申请加入；到账金额由 GL 在“项目管理”里登记。" %}
-        {% include "core/_fields.html" with form=init_form %}
-      </div>
+    <div class="card-body">
+      {% include "core/_hint.html" with text="发起后由 GL 审核，审核通过后其他人员才能申请加入；到账金额由 GL 在“项目管理”里登记。" %}
+      {% include "core/_fields.html" with form=init_form %}
     </div>
-    {% include "core/_formset.html" with label="付款阶段计划" fs=init_fs %}
-    <div class="card"><div class="card-body d-flex gap-2">
+    <div class="px-3">{% include "core/_formset.html" with label="付款阶段计划" fs=init_fs %}</div>
+    <div class="card-footer d-flex gap-2">
       <button class="btn btn-primary">{% icon 'check' 18 %}提交发起</button>
-      <a class="btn" href="{{ request.path }}">取消</a>
-    </div></div>
+      <a class="btn" href="{{ request.path }}?tab=projects">取消</a>
+    </div>
   </form>
 </div>
 {% elif panel == 'detail' and project %}
 <div class="card mb-3"><div class="card-status-top bg-primary"></div>
   <div class="card-header"><h3 class="card-title">项目详情：{{ project.code }} {{ project.name }}</h3>
     <div class="card-subtitle ms-2">{{ project.rule }} · <span class="badge bg-secondary-lt">{{ project.get_status_display }}</span></div>
-    <div class="card-actions"><a class="btn btn-sm" href="{{ request.path }}">关闭</a></div></div>
+    <div class="card-actions"><a class="btn btn-sm" href="{{ request.path }}?tab=projects">关闭</a></div></div>
   <div class="card-body">{% include "core/_project_detail.html" %}</div>
 </div>
 {% endif %}
 
-<div class="row row-cards mb-3">
-  <div class="col-sm-6 col-lg-3"><div class="card card-sm kpi"><div class="card-body">
-    <div class="subheader">待分配余额</div><div class="h1">{{ balance|money }}</div>
-    {% if balance < 0 %}<span class="badge bg-red-lt mt-1">已预支</span>{% endif %}</div></div></div>
-  <div class="col-sm-6 col-lg-3"><div class="card card-sm kpi"><div class="card-body">
-    <div class="subheader">累计贡献收益</div><div class="h1">{{ rep.contribution|money }}</div></div></div></div>
-  {% if partner.is_partner %}<div class="col-sm-6 col-lg-3"><div class="card card-sm kpi"><div class="card-body">
-    <div class="subheader">累计分红收益</div><div class="h1">{{ rep.dividend|money }}</div></div></div></div>{% endif %}
-  <div class="col-sm-6 col-lg-3"><div class="card card-sm kpi"><div class="card-body">
-    <div class="subheader">累计提取</div><div class="h1">{{ withdraw_total|money }}</div></div></div></div>
+{# ---------- 页签 ---------- #}
+<ul class="nav nav-tabs nav-tabs-clean mb-3" role="tablist">
+  <li class="nav-item"><a class="nav-link {% if tab == 'overview' %}active{% endif %}" href="?tab=overview" data-bs-toggle="tab" data-bs-target="#tab-overview" data-tab="overview">{% icon 'layout-dashboard' 18 %}概览</a></li>
+  <li class="nav-item"><a class="nav-link {% if tab == 'projects' %}active{% endif %}" href="?tab=projects" data-bs-toggle="tab" data-bs-target="#tab-projects" data-tab="projects">{% icon 'briefcase' 18 %}我的项目{% if pending_count %}<span class="badge bg-yellow text-yellow-fg ms-1">{{ pending_count }}</span>{% endif %}</a></li>
+  <li class="nav-item"><a class="nav-link {% if tab == 'ledger' %}active{% endif %}" href="?tab=ledger" data-bs-toggle="tab" data-bs-target="#tab-ledger" data-tab="ledger">{% icon 'wallet' 18 %}我的账户流水</a></li>
+  <li class="nav-item"><a class="nav-link {% if tab == 'rank' %}active{% endif %}" href="?tab=rank" data-bs-toggle="tab" data-bs-target="#tab-rank" data-tab="rank">{% icon 'trophy' 18 %}我在全员中</a></li>
+</ul>
+
+<div class="tab-content">
+
+{# ================= 概览：个人收益报告 ================= #}
+<div class="tab-pane {% if tab == 'overview' %}active show{% endif %}" id="tab-overview" role="tabpanel">
+<article class="report-paper">
+  <header class="report-head">
+    <div class="flex-fill">
+      <div class="report-kicker">个人收益报告</div>
+      <h1>{{ partner.name }} · {{ year }} 年度</h1>
+      <div class="report-meta">{{ partner.get_identity_display }}{% if partner.is_partner %} · 持股 {{ partner.share_ratio|pct }}{% endif %} · 参与 {{ my_projects|length }} 个项目 · 截至 {% now "Y年n月j日" %}{% if not partner.active %} · <span class="text-danger">离职</span>{% endif %}</div>
+    </div>
+    <div class="text-end">
+      <div class="report-meta">账户余额（可提取）</div>
+      <div class="profile-balance">{{ balance|money }}</div>
+      {% if balance < 0 %}<span class="badge bg-red-lt">已预支</span>{% endif %}
+    </div>
+    <button type="button" class="btn btn-sm" onclick="window.print()" data-print-hide>打印 / 存 PDF</button>
+  </header>
+
+  <p class="report-lead">
+    {{ year }} 年你共获得收益 <b>{{ year_rep.income_total|amount }}</b> 元，其中贡献收益 {{ year_rep.contribution|amount }} 元{% if partner.is_partner %}、分红收益 {{ year_rep.dividend|amount }} 元{% endif %}{% if year_pos and year_pos.total > 0 %}，占全员收益的 <b>{{ year_pos.share|pct1 }}</b>，排名第 <b>{{ year_pos.rank }}</b> / {{ year_pos.count }}{% endif %}。
+  </p>
+
+  <section class="report-section">
+    <h2><span class="no">01</span>收益概况<small>单位：元</small></h2>
+    <div class="figures">
+      <div class="figure"><div class="label">{{ year }} 年收益</div><div class="value">{{ year_rep.income_total|money }}</div><div class="note">贡献 + 分红</div></div>
+      <div class="figure"><div class="label">累计贡献收益</div><div class="value">{{ rep.contribution|money }}</div><div class="note">来自 {{ sources|length }} 个项目</div></div>
+      {% if partner.is_partner %}<div class="figure"><div class="label">累计分红收益</div><div class="value">{{ rep.dividend|money }}</div><div class="note">按持股 {{ partner.share_ratio|pct }} 季度分红</div></div>{% endif %}
+      <div class="figure"><div class="label">累计提取</div><div class="value">{{ withdraw_total|money }}</div><div class="note">工资 / 报销 / 分红等</div></div>
+      {% if rep.social_deduct %}<div class="figure"><div class="label">社保公积金超额自担</div><div class="value">{{ rep.social_deduct|money }}</div><div class="note">高于公司基数部分</div></div>{% endif %}
+    </div>
+  </section>
+
+  <section class="report-section">
+    <h2><span class="no">02</span>近 12 个月收益
+      <small class="d-flex gap-3"><span><i class="lg-dot bg-primary"></i>贡献</span>{% if partner.is_partner %}<span><i class="lg-dot bg-teal"></i>分红</span>{% endif %}<span><i class="lg-dot lg-line"></i>全员人均</span></small></h2>
+    <div class="bar-chart">
+      {% for t in trend %}
+      <div class="bar-col" title="{{ t.year }}年{{ t.month }}月：本人 {{ t.total|amount }}（贡献 {{ t.contribution|amount }}，分红 {{ t.dividend|amount }}），全员人均 {{ t.avg|amount }}">
+        <div class="bar-stack" style="flex:{{ chart.pos }} 1 0">
+          <div class="bar-avg" style="bottom:{{ t.h_avg }}%"></div>
+          <div class="bar bar-d" style="height:{{ t.h_d }}%"></div>
+          <div class="bar bar-c" style="height:{{ t.h_c }}%"></div>
+        </div>
+        {% if chart.neg %}<div class="bar-neg-area" style="flex:{{ chart.neg }} 1 0"><div class="bar bar-neg" style="height:{{ t.h_neg }}%"></div></div>{% endif %}
+        <div class="bar-label">{{ t.label }}</div>
+      </div>
+      {% endfor %}
+    </div>
+    <div class="report-note">按入账月份统计；季度分红记在季末月份。零轴以下的红色部分是亏损分摊（负分红）。</div>
+  </section>
+
+  <section class="report-section">
+    <h2><span class="no">03</span>收益来源<small>累计贡献收益，按项目</small></h2>
+    <table class="report-table-plain">
+      <thead><tr><th>项目</th><th>我的角色</th><th class="num">已记贡献</th><th style="width:28%">占我的贡献</th></tr></thead>
+      <tbody>
+      {% for r in my_projects %}
+      <tr><td><b>{{ r.project.code }}</b> {{ r.project.name }}{% if r.initiator %} <span class="badge bg-blue-lt">我发起</span>{% endif %}</td>
+        <td>{% for a in r.roles %}{{ a.role.name }} {{ a.percent|pct }}{% if a.status != 'confirmed' %}（待确认）{% endif %}{% if not forloop.last %}、{% endif %}{% empty %}<span class="text-secondary">—</span>{% endfor %}</td>
+        <td class="num">{{ r.contribution|m0 }}</td>
+        <td><div class="d-flex align-items-center gap-2"><div class="progress progress-sm flex-fill"><div class="progress-bar" style="width:{{ r.contribution|ratio:rep.contribution }}%"></div></div><span class="small text-secondary" style="width:2.5rem">{{ r.contribution|ratio:rep.contribution }}%</span></div></td></tr>
+      {% empty %}<tr><td colspan="4" class="empty">还没有参与项目。可以在“我的项目”里申请加入或发起项目。</td></tr>{% endfor %}
+      </tbody>
+      {% if my_projects %}<tfoot><tr><td colspan="2">合计</td><td class="num">{{ rep.contribution|money }}</td><td></td></tr></tfoot>{% endif %}
+    </table>
+  </section>
+
+  <section class="report-section">
+    <h2><span class="no">04</span>我在全员中<small>{{ year }} 年</small></h2>
+    {% if year_pos %}
+    <div class="d-flex flex-wrap align-items-center gap-4">
+      {% include "core/_donut.html" with share=year_pos.share size=110 big=1 %}
+      <div class="flex-fill">
+        <div class="mb-1">收益占全员 <b class="fs-3">{{ year_pos.share|pct1 }}</b>，第 <b>{{ year_pos.rank }}</b> 名 / 共 {{ year_pos.count }} 人；对比人均 {% if year_pos.vs_average >= 0 %}<span class="amt-pos">+{{ year_pos.vs_average|amount }}</span>{% else %}{{ year_pos.vs_average|money }}{% endif %} 元。</div>
+        <div class="small mb-2">{% include "core/_cheer.html" with p=year_pos %}</div>
+        <a href="?tab=rank" class="small" data-switch-tab="rank" data-print-hide>查看全员排行 {% icon 'chevron-right' 14 %}</a>
+      </div>
+    </div>
+    {% endif %}
+  </section>
+
+  <section class="report-section">
+    <h2><span class="no">05</span>待办与近期流水</h2>
+    {% if to_review or pending_count %}
+    <div class="mb-3">
+      {% for a in to_review %}<div class="mb-1"><span class="badge bg-yellow-lt me-2">待我审批</span>{{ a.partner }} 申请加入 {{ a.project.code }}（{{ a.role.name }} {{ a.percent|pct }}）<a href="?tab=projects" data-switch-tab="projects" class="ms-2 small" data-print-hide>去处理</a></div>{% endfor %}
+      {% for a in my_requests %}{% if a.status == 'pending' %}<div class="mb-1"><span class="badge bg-azure-lt me-2">申请中</span>{{ a.project.code }} {{ a.project.name }}（{{ a.role.name }}）</div>{% endif %}{% endfor %}
+    </div>
+    {% endif %}
+    <table class="report-table-plain">
+      <thead><tr><th>日期</th><th>类型</th><th>来源 / 说明</th><th class="num">金额</th></tr></thead>
+      <tbody>
+      {% for r in ledger.rows|slice:"-6:" reversed %}{% with e=r.entry %}
+      <tr><td class="text-nowrap">{{ e.date|date:"m-d" }}</td><td class="text-nowrap">{{ e.get_kind_display }}</td>
+        <td class="text-secondary">{{ e.note|truncatechars:36 }}</td>
+        <td class="num">{% if e.amount > 0 %}<span class="amt-pos">+{{ e.amount|amount }}</span>{% else %}{{ e.amount|money }}{% endif %}</td></tr>
+      {% endwith %}{% empty %}<tr><td colspan="4" class="empty">暂无流水</td></tr>{% endfor %}
+      </tbody>
+    </table>
+    <div class="report-note">完整流水和导出见“我的账户流水”页签。数据由系统按每期回款和季度分红自动计算。</div>
+  </section>
+</article>
 </div>
 
+{# ================= 我的项目 ================= #}
+<div class="tab-pane {% if tab == 'projects' %}active show{% endif %}" id="tab-projects" role="tabpanel">
 {% if to_review %}
 <div class="card mb-3"><div class="card-status-top bg-yellow"></div>
   <div class="card-header"><h3 class="card-title">{% icon 'clock' 18 %} 待我审批</h3>
@@ -62,10 +165,10 @@
         <td>{{ a.partner }}</td><td>{{ a.role.name }}</td><td class="num">{{ a.percent|pct }}</td><td class="text-secondary">{{ a.note }}</td>
         <td class="text-end text-nowrap">
           <form method="post" action="{% url 'assignment_decide' a.pk %}" class="d-inline">{% csrf_token %}
-            <input type="hidden" name="action" value="approve"><input type="hidden" name="next" value="{{ request.get_full_path }}">
+            <input type="hidden" name="action" value="approve"><input type="hidden" name="next" value="{{ request.path }}?tab=projects">
             <button class="btn btn-sm btn-primary">通过</button></form>
           <form method="post" action="{% url 'assignment_decide' a.pk %}" class="d-inline">{% csrf_token %}
-            <input type="hidden" name="action" value="reject"><input type="hidden" name="next" value="{{ request.get_full_path }}">
+            <input type="hidden" name="action" value="reject"><input type="hidden" name="next" value="{{ request.path }}?tab=projects">
             <button class="btn btn-sm btn-outline-danger">拒绝</button></form>
         </td></tr>
     {% endfor %}
@@ -76,8 +179,8 @@
 {% endif %}
 
 <div class="card mb-3">
-  <div class="card-header"><h3 class="card-title">我的项目</h3>
-    <div class="card-subtitle ms-2">我发起的和我参与的；点“查看分配”在本页展开明细</div></div>
+  <div class="card-header"><h3 class="card-title">我参与的项目</h3>
+    <div class="card-subtitle ms-2">我发起的和我参与的；点“查看分配”看每期回款怎么分</div></div>
   <div class="table-responsive"><table class="table table-vcenter card-table">
     <thead><tr><th>项目</th><th>我的角色</th><th>状态</th><th class="num">已记贡献</th><th>最新进展</th><th class="w-1"></th></tr></thead>
     <tbody>
@@ -86,7 +189,7 @@
       <td><b>{{ p.code }}</b> {{ p.name }}
         {% if r.initiator %}<span class="badge bg-blue-lt ms-1">我发起</span>{% endif %}
       </td>
-      <td>{% for a in r.roles %}<span class="badge {% if a.status == 'confirmed' %}bg-green-lt{% else %}bg-yellow-lt{% endif %}">{{ a.role.name }} {{ a.percent|pct }}{% if a.status != 'confirmed' %}（待确认）{% endif %}</span>{% empty %}<span class="text-secondary">—</span>{% endfor %}</td>
+      <td>{% for a in r.roles %}<span class="badge {% if a.status == 'confirmed' %}bg-green-lt{% else %}bg-yellow-lt{% endif %} me-1">{{ a.role.name }} {{ a.percent|pct }}{% if a.status != 'confirmed' %}（待确认）{% endif %}</span>{% empty %}<span class="text-secondary">—</span>{% endfor %}</td>
       <td><span class="badge bg-secondary-lt">{{ p.get_status_display }}</span></td>
       <td class="num">{{ r.contribution|money }}</td>
       <td class="text-secondary">{% if r.progress %}{{ r.progress.date|date:"Y-m-d" }} {{ r.progress.content|truncatechars:40 }}{% else %}暂无{% endif %}</td>
@@ -99,7 +202,7 @@
 
 <div class="card mb-3">
   <div class="card-header"><h3 class="card-title">可申请加入的项目</h3>
-    <div class="card-subtitle ms-2">选一个角色并填写你在该角色里的占比</div></div>
+    <div class="card-subtitle ms-2">选一个角色并填写你在该角色里的占比，由发起人确认</div></div>
   <div class="table-responsive"><table class="table table-vcenter card-table">
     <thead><tr><th>项目</th><th>业务类型</th><th class="num">合同额</th><th>申请加入</th></tr></thead>
     <tbody>
@@ -123,7 +226,7 @@
     {% empty %}<tr><td colspan="4" class="empty">暂时没有可申请的项目</td></tr>{% endfor %}
     </tbody>
   </table></div>
-  <div class="card-footer text-secondary small">占比填小数（0.6 表示 60%）；同一角色有多人时，合计必须等于 1。提交后由项目发起人确认。</div>
+  <div class="card-footer text-secondary small">占比填小数（0.6 表示 60%）；同一角色有多人时，合计必须等于 1。</div>
 </div>
 
 {% if my_requests %}
@@ -140,32 +243,127 @@
         <td class="text-secondary">{{ a.note }}</td>
         <td class="text-end">{% if a.status == 'pending' %}
           <form method="post" action="{% url 'assignment_decide' a.pk %}">{% csrf_token %}
-            <input type="hidden" name="action" value="withdraw"><input type="hidden" name="next" value="{{ request.get_full_path }}">
+            <input type="hidden" name="action" value="withdraw"><input type="hidden" name="next" value="{{ request.path }}?tab=projects">
             <button class="btn btn-sm">撤回</button></form>{% endif %}</td></tr>
     {% endfor %}
     </tbody>
   </table></div>
 </div>
 {% endif %}
+</div>
 
-{% url 'ledger_export' partner.pk as exp %}{% include "core/_period.html" with export_url=exp %}
+{# ================= 账户流水 ================= #}
+<div class="tab-pane {% if tab == 'ledger' %}active show{% endif %}" id="tab-ledger" role="tabpanel">
+{% url 'ledger_export' partner.pk as exp %}{% include "core/_period.html" with export_url=exp tab="ledger" %}
+<div class="row row-cards mb-3">
+  <div class="col-6 col-md-3"><div class="card card-sm"><div class="card-body"><div class="subheader">期初余额</div><div class="h3 m-0">{{ ledger.opening|money }}</div></div></div></div>
+  <div class="col-6 col-md-3"><div class="card card-sm"><div class="card-body"><div class="subheader">期间入账</div><div class="h3 m-0 amt-pos">{{ ledger.in_total|amount }}</div></div></div></div>
+  <div class="col-6 col-md-3"><div class="card card-sm"><div class="card-body"><div class="subheader">期间出账</div><div class="h3 m-0">{{ ledger.out_total|amount }}</div></div></div></div>
+  <div class="col-6 col-md-3"><div class="card card-sm"><div class="card-body"><div class="subheader">期末余额</div><div class="h3 m-0">{{ ledger.closing|money }}</div></div></div></div>
+</div>
 <div class="card">
-  <div class="card-header"><h3 class="card-title">账户流水</h3></div>
   <div class="table-responsive">
   <table class="table table-vcenter card-table">
-    <thead><tr><th>日期</th><th>类型</th><th>说明</th><th class="num">金额</th><th class="num">余额</th></tr></thead>
+    <thead><tr><th>日期</th><th>类型</th><th>来源 / 说明</th><th class="num">金额</th><th class="num">余额</th></tr></thead>
     <tbody>
     <tr class="total-row"><td></td><td>期初余额</td><td></td><td></td><td class="num">{{ ledger.opening|money }}</td></tr>
     {% for r in ledger.rows %}{% with e=r.entry %}
-    <tr><td>{{ e.date|date:"Y-m-d" }}</td>
+    <tr><td class="text-nowrap">{{ e.date|date:"Y-m-d" }}</td>
         <td><span class="badge {% if e.amount < 0 %}bg-orange-lt{% else %}bg-green-lt{% endif %}">{{ e.get_kind_display }}</span></td>
-        <td class="text-secondary">{{ e.note }}</td>
+        <td class="text-secondary">{% if e.stage %}{{ e.stage.project.code }} 第{{ e.stage.seq }}期{% if e.role %} · {{ e.role.name }}{% endif %}{% if e.note %} · {% endif %}{% endif %}{{ e.note }}</td>
         <td class="num">{% if e.amount > 0 %}<span class="amt-pos">+{{ e.amount|amount }}</span>{% else %}{{ e.amount|money }}{% endif %}</td><td class="num">{{ r.balance|money }}</td></tr>
     {% endwith %}{% empty %}<tr><td colspan="5" class="empty">暂无流水</td></tr>{% endfor %}
     </tbody>
   </table>
   </div>
 </div>
+</div>
+
+{# ================= 我在全员中（激励） ================= #}
+<div class="tab-pane {% if tab == 'rank' %}active show{% endif %}" id="tab-rank" role="tabpanel">
+<article class="report-paper">
+  <header class="report-head">
+    <div class="flex-fill">
+      <div class="report-kicker">全员收益对比</div>
+      <h1>我在全员中 · {% if range == 'all' %}累计{% else %}{{ year }} 年{% endif %}</h1>
+      <div class="report-meta">收益 = 已入账的贡献收益 + 分红收益（与账户流水一致，不含提取和扣款）{% if anonymous %}；其他成员匿名，只显示合计{% endif %}</div>
+    </div>
+    <div class="btn-group" data-print-hide>
+      <a class="btn btn-sm {% if range == 'year' %}btn-primary{% endif %}" href="?tab=rank">{{ year }} 年</a>
+      <a class="btn btn-sm {% if range == 'all' %}btn-primary{% endif %}" href="?tab=rank&amp;range=all">累计</a>
+    </div>
+  </header>
+
+  {% if pos %}
+  <div class="row g-4 align-items-center mb-4">
+    <div class="col-md-4 text-center">
+      {% include "core/_donut.html" with share=pos.share size=170 big=1 %}
+      <div class="mt-2 text-secondary small">我的收益占全员</div>
+      <div class="h2 mb-1">第 {{ pos.rank }} 名 <span class="text-secondary fs-4">/ {{ pos.count }}</span></div>
+      <div class="small">{% include "core/_cheer.html" with p=pos %}</div>
+    </div>
+    <div class="col-md-8">
+      <div class="figures mb-3">
+        <div class="figure"><div class="label">我的收益</div><div class="value">{{ pos.total|money }}</div><div class="note">全员合计 {{ ranking.total|amount }}</div></div>
+        <div class="figure"><div class="label">对比全员人均</div><div class="value">{% if pos.vs_average >= 0 %}<span class="amt-pos">+{{ pos.vs_average|amount }}</span>{% else %}{{ pos.vs_average|money }}{% endif %}</div><div class="note">人均 {{ ranking.average|amount }}</div></div>
+      </div>
+      <div class="mb-3">
+        <div class="d-flex justify-content-between small"><span>贡献收益占比 <b>{{ pos.contribution_share|pct1 }}</b></span><span class="text-secondary">我 {{ pos.contribution|amount }} / 全员 {{ ranking.contribution|amount }}</span></div>
+        <div class="progress progress-sm mt-1"><div class="progress-bar" style="width:{{ pos.contribution_share|ratio:1 }}%"></div></div>
+      </div>
+      <div>
+        <div class="d-flex justify-content-between small"><span>分红收益占比 <b>{{ pos.dividend_share|pct1 }}</b></span><span class="text-secondary">{% if partner.is_partner %}我 {{ pos.dividend|amount }} / 全员 {{ ranking.dividend|amount }}{% else %}非合伙人不参与分红{% endif %}</span></div>
+        <div class="progress progress-sm mt-1"><div class="progress-bar bg-teal" style="width:{{ pos.dividend_share|ratio:1 }}%"></div></div>
+      </div>
+    </div>
+  </div>
+  {% endif %}
+
+  <section class="report-section">
+    <h2><span class="no">01</span>全员收益排行</h2>
+    <div class="table-responsive">
+    <table class="report-table-plain rank-table">
+      <thead><tr><th class="text-center" style="width:3rem">名次</th><th>成员</th><th class="num">贡献收益</th><th class="num">分红收益</th><th class="num">合计</th><th style="width:26%">占比</th></tr></thead>
+      <tbody>
+      {% for r in ranking.rows %}
+      <tr class="{% if r.me %}rank-me{% endif %}">
+        <td class="text-center">{% if r.rank <= 3 and r.total > 0 %}<span class="medal medal-{{ r.rank }}">{{ r.rank }}</span>{% else %}{{ r.rank }}{% endif %}</td>
+        <td class="text-nowrap">{{ r.label }}{% if r.me %} <span class="badge bg-primary-lt">我</span>{% endif %}</td>
+        {% if anonymous and not r.me %}<td class="num zero">–</td><td class="num zero">–</td>{% else %}
+        <td class="num">{{ r.contribution|m0 }}</td>
+        <td class="num">{{ r.dividend|m0 }}</td>{% endif %}
+        <td class="num"><b>{{ r.total|money }}</b></td>
+        <td><div class="d-flex align-items-center gap-2"><div class="progress progress-sm flex-fill"><div class="progress-bar {% if r.me %}bg-primary{% else %}bg-secondary{% endif %}" style="width:{{ r.bar }}%"></div></div><span class="small text-secondary num" style="width:3.2rem">{{ r.share|pct1 }}</span></div></td>
+      </tr>
+      {% empty %}<tr><td colspan="6" class="empty">暂无收益数据</td></tr>{% endfor %}
+      </tbody>
+      {% if ranking.rows %}<tfoot><tr><td></td><td>全员合计</td><td class="num">{{ ranking.contribution|money }}</td><td class="num">{{ ranking.dividend|money }}</td><td class="num">{{ ranking.total|money }}</td><td></td></tr></tfoot>{% endif %}
+    </table>
+    </div>
+    <div class="report-note">占比 = 个人收益 ÷ 全员收益合计；分红为负（亏损分摊）的期间，个人合计可能低于贡献收益。</div>
+  </section>
+</article>
+</div>
+
+</div>
 {% endif %}
 {% endblock %}
-{% block scripts %}{% if panel == 'initiate' %}{% include "core/_formset_js.html" %}{% endif %}{% endblock %}
+{% block scripts %}
+{% if panel == 'initiate' %}{% include "core/_formset_js.html" %}{% endif %}
+<script>
+// 页签切换时同步地址栏（刷新或分享后停留在同一页签）
+document.querySelectorAll('[data-bs-toggle="tab"][data-tab]').forEach(function (a) {
+  a.addEventListener('shown.bs.tab', function () {
+    var u = new URL(location.href); u.searchParams.set('tab', a.dataset.tab);
+    ['panel', 'pk'].forEach(function (k) { u.searchParams.delete(k); });
+    history.replaceState(null, '', u);
+  });
+});
+document.querySelectorAll('[data-switch-tab]').forEach(function (a) {
+  a.addEventListener('click', function (e) {
+    var t = document.querySelector('[data-tab="' + a.dataset.switchTab + '"]');
+    if (t && window.bootstrap) { e.preventDefault(); bootstrap.Tab.getOrCreateInstance(t).show(); window.scrollTo({top: 0, behavior: 'smooth'}); }
+  });
+});
+</script>
+{% endblock %}

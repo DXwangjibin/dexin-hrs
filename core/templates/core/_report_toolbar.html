@@ -1,0 +1,15 @@
+{% load ui %}<div class="report-toolbar card mb-3"><div class="card-body py-2 d-flex flex-wrap align-items-center gap-2">
+  <div class="input-icon" style="min-width:220px">
+    <span class="input-icon-addon">{% icon 'search' 16 %}</span>
+    <input type="search" class="form-control" placeholder="{{ placeholder|default:'搜索' }}" data-report-search>
+  </div>
+  {% if rules %}<select class="form-select w-auto" data-report-filter>
+    <option value="">全部业务类型</option>{% for r in rules %}<option>{{ r }}</option>{% endfor %}
+  </select>{% endif %}
+  <div class="btn-group" role="group" aria-label="列">
+    <button type="button" class="btn" data-cols="sum" title="每人只显示合计列">简洁</button>
+    <button type="button" class="btn" data-cols="all" title="每人显示贡献、分红、合计三列">明细</button>
+  </div>
+  {% if me_name %}<label class="form-check form-switch m-0 ms-1"><input class="form-check-input" type="checkbox" data-mine checked><span class="form-check-label">突出显示我</span></label>{% endif %}
+  <span class="ms-auto text-secondary small" data-report-count></span>
+</div></div>

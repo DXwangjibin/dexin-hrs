@@ -1,28 +1,37 @@
 {% extends "core/base.html" %}
-{% load ui %}
+{% load ui static %}
+{% block pretitle %}<div class="page-pretitle">报表 · 每行一个项目</div>{% endblock %}
 {% block actions %}
   <div class="btn-group" role="group">
     <a class="btn {% if not by_stage %}btn-primary{% endif %}" href="{% url 'report_projects' %}">项目整体</a>
     <a class="btn {% if by_stage %}btn-primary{% endif %}" href="{% url 'report_projects' %}?view=stage">分阶段</a>
   </div>
-  <a class="btn" href="?{% if by_stage %}view=stage&amp;{% endif %}export=1">{% icon 'file-spreadsheet' 18 %}导出 Excel</a>
+  <a class="btn" href="{% url 'report_partners' %}">{% icon 'chart-bar' 18 %}按人员看</a>
+  <a class="btn btn-primary" href="?{% if by_stage %}view=stage&amp;{% endif %}export=1">{% icon 'file-spreadsheet' 18 %}导出 Excel</a>
 {% endblock %}
 {% block content %}
+<div class="row row-cards mb-3">
+  <div class="col-6 col-md-3"><div class="card card-sm"><div class="card-body"><div class="subheader">项目数</div><div class="h2 m-0">{{ rows|length }}</div></div></div></div>
+  <div class="col-6 col-md-3"><div class="card card-sm"><div class="card-body"><div class="subheader">合同额合计</div><div class="h2 m-0">{{ totals.contract|money }}</div></div></div></div>
+  <div class="col-6 col-md-3"><div class="card card-sm"><div class="card-body"><div class="subheader">已到账合计</div><div class="h2 m-0">{{ totals.received|money }}</div>
+    <div class="progress progress-sm mt-2"><div class="progress-bar bg-success" style="width:{{ totals.received|ratio:totals.contract }}%"></div></div></div></div></div>
+  <div class="col-6 col-md-3"><div class="card card-sm"><div class="card-body"><div class="subheader">股东池合计</div><div class="h2 m-0">{{ totals.pool|money }}</div></div></div></div>
+</div>
+{% include "core/_report_toolbar.html" with placeholder="搜索项目编号或名称" me_name=me.name %}
 {% if by_stage %}
-{% include "core/_hint.html" with text="分阶段展示：每个付款阶段一行，按阶段实际到账计算贡献收益与股东池；未到账阶段金额为 0。每个项目末尾一行为项目小计（等于项目整体口径）。" %}
 <div class="card">
-  <div class="table-responsive">
-  <table class="table table-vcenter card-table table-hover table-bordered-x">
+  <div class="table-responsive report-scroll">
+  <table class="table table-vcenter card-table table-hover report-table">
     <thead>
     <tr><th rowspan="2">项目</th><th rowspan="2">阶段</th><th rowspan="2" class="num">计划金额</th><th rowspan="2">到账日期</th>
       <th rowspan="2" class="num">到账金额</th><th rowspan="2" class="num">分配基数</th><th rowspan="2" class="num">股东池</th>
-      {% for p in people %}<th colspan="3" class="text-center border-start">{{ p }}</th>{% endfor %}</tr>
-    <tr>{% for p in people %}<th class="num border-start">贡献</th><th class="num">分红(参考)</th><th class="num">合计</th>{% endfor %}</tr>
+      {% for p in people %}<th colspan="3" data-span="3" class="text-center border-start {% if me and p.pk == me.pk %}col-me{% endif %}">{{ p }}</th>{% endfor %}</tr>
+    <tr>{% for p in people %}{% with cm=me.pk %}<th class="num border-start c-detail {% if p.pk == cm %}col-me{% endif %}">贡献</th><th class="num c-detail {% if p.pk == cm %}col-me{% endif %}">分红(参考)</th><th class="num {% if p.pk == cm %}col-me{% endif %}">合计</th>{% endwith %}{% endfor %}</tr>
     </thead>
     <tbody>
     {% for r in rows %}
     {% for s in r.stages %}{% with st=s.stage bd=s.breakdown %}
-    <tr>
+    <tr data-group="{{ r.project.pk }}" data-text="{{ r.project.code }} {{ r.project.name }} {{ r.project.rule }}" data-rule="{{ r.project.rule }}">
       {% if forloop.first %}
       <td class="text-nowrap" rowspan="{{ r.stages|length }}"><b>{{ r.project.code }}</b><div class="small text-secondary">{{ r.project.name }}</div>
         <span class="badge bg-blue-lt mt-1">{{ r.project.rule }}</span></td>
@@ -33,51 +42,58 @@
       <td class="num">{{ st.received_amount|money }}</td>
       <td class="num">{{ bd.base|money }}</td>
       <td class="num">{{ bd.shareholder_pool|money }}</td>
-      {% for c in s.cells %}<td class="num border-start">{{ c.contribution|money }}</td><td class="num text-secondary">{{ c.dividend_est|money }}</td><td class="num"><b>{{ c.total|money }}</b></td>{% endfor %}
+      {% for c in s.cells %}{% include "core/_cells3.html" %}{% endfor %}
     </tr>
     {% endwith %}{% empty %}
-    <tr>
+    <tr data-group="{{ r.project.pk }}" data-text="{{ r.project.code }} {{ r.project.name }} {{ r.project.rule }}" data-rule="{{ r.project.rule }}">
       <td class="text-nowrap"><b>{{ r.project.code }}</b><div class="small text-secondary">{{ r.project.name }}</div>
         <span class="badge bg-blue-lt mt-1">{{ r.project.rule }}</span></td>
       <td colspan="6" class="text-secondary">暂无付款阶段</td>
-      {% for c in r.cells %}<td class="num border-start">{{ c.contribution|money }}</td><td class="num text-secondary">{{ c.dividend_est|money }}</td><td class="num"><b>{{ c.total|money }}</b></td>{% endfor %}
+      {% for c in r.cells %}{% include "core/_cells3.html" %}{% endfor %}
     </tr>
     {% endfor %}
-    <tr class="total-row">
+    <tr class="total-row subtotal-row" data-group="{{ r.project.pk }}" data-text="{{ r.project.code }} {{ r.project.name }} {{ r.project.rule }}" data-rule="{{ r.project.rule }}">
       <td class="text-nowrap">{{ r.project.code }} 小计</td><td class="text-secondary">{{ r.stages|length }} 个阶段</td>
       <td class="num">{{ r.planned_total|money }}</td><td></td>
       <td class="num">{{ r.received|money }}</td>
       <td class="num">{{ r.base_total|money }}</td><td class="num">{{ r.pool_total|money }}</td>
-      {% for c in r.cells %}<td class="num border-start">{{ c.contribution|money }}</td><td class="num text-secondary">{{ c.dividend_est|money }}</td><td class="num"><b>{{ c.total|money }}</b></td>{% endfor %}
+      {% for c in r.cells %}{% include "core/_cells3.html" %}{% endfor %}
     </tr>
     {% empty %}<tr><td colspan="99" class="empty">暂无项目</td></tr>{% endfor %}
     </tbody>
+    {% if rows %}<tfoot><tr class="total-row"><td>全部合计</td><td></td><td class="num">{{ totals.planned|money }}</td><td></td>
+      <td class="num">{{ totals.received|money }}</td><td class="num">{{ totals.base|money }}</td><td class="num">{{ totals.pool|money }}</td>
+      {% for c in col_totals %}{% include "core/_cells3.html" with foot=1 %}{% endfor %}</tr></tfoot>{% endif %}
   </table>
   </div>
   <div class="card-footer text-secondary small">分红收益（参考）= 该阶段股东池 × 持股份额，未扣固定费用，实际分红以季度结算为准；股东池含尚未认领角色的金额。小计行 = 各阶段合计，与「项目整体」视图一致；未到账阶段不产生分配。</div>
 </div>
 {% else %}
-{% include "core/_hint.html" with text="贡献收益按阶段实际到账计算；分红收益（参考）= 项目股东池 × 持股份额，未扣固定费用，实际分红以季度结算为准。切换到「分阶段」视图可看各阶段明细。" %}
 <div class="card">
-  <div class="table-responsive">
-  <table class="table table-vcenter card-table table-hover table-bordered-x">
+  <div class="table-responsive report-scroll">
+  <table class="table table-vcenter card-table table-hover report-table">
     <thead>
-    <tr><th rowspan="2">项目</th><th rowspan="2">业务类型</th><th rowspan="2" class="num">合同额</th><th rowspan="2" class="num">已到账</th>
-      {% for p in people %}<th colspan="3" class="text-center border-start">{{ p }}</th>{% endfor %}</tr>
-    <tr>{% for p in people %}<th class="num border-start">贡献</th><th class="num">分红(参考)</th><th class="num">合计</th>{% endfor %}</tr>
+    <tr><th rowspan="2" class="sticky-col">项目</th><th rowspan="2">业务类型</th><th rowspan="2" class="num">合同额</th><th rowspan="2" class="num">已到账</th>
+      {% for p in people %}<th colspan="3" data-span="3" class="text-center border-start {% if me and p.pk == me.pk %}col-me{% endif %}">{{ p }}</th>{% endfor %}</tr>
+    <tr>{% for p in people %}{% with cm=me.pk %}<th class="num border-start c-detail {% if p.pk == cm %}col-me{% endif %}">贡献</th><th class="num c-detail {% if p.pk == cm %}col-me{% endif %}">分红(参考)</th><th class="num {% if p.pk == cm %}col-me{% endif %}">合计</th>{% endwith %}{% endfor %}</tr>
     </thead>
     <tbody>
     {% for r in rows %}
-    <tr>
-      <td class="text-nowrap"><b>{{ r.project.code }}</b><div class="small text-secondary">{{ r.project.name }}</div></td><td><span class="badge bg-blue-lt">{{ r.project.rule }}</span></td>
+    <tr data-group="{{ r.project.pk }}" data-text="{{ r.project.code }} {{ r.project.name }} {{ r.project.rule }}" data-rule="{{ r.project.rule }}">
+      <td class="text-nowrap sticky-col"><b>{{ r.project.code }}</b><div class="small text-secondary">{{ r.project.name }}</div></td><td><span class="badge bg-blue-lt">{{ r.project.rule }}</span></td>
       <td class="num">{{ r.project.contract_amount|money }}</td>
       <td class="num">{{ r.received|money }}<div class="progress progress-sm mt-1" style="min-width:80px"><div class="progress-bar bg-success" style="width:{{ r.received|ratio:r.project.contract_amount }}%"></div></div></td>
-      {% for c in r.cells %}<td class="num border-start">{{ c.contribution|money }}</td><td class="num text-secondary">{{ c.dividend_est|money }}</td><td class="num"><b>{{ c.total|money }}</b></td>{% endfor %}
+      {% for c in r.cells %}{% include "core/_cells3.html" %}{% endfor %}
     </tr>
     {% empty %}<tr><td colspan="99" class="empty">暂无项目</td></tr>{% endfor %}
     </tbody>
+    {% if rows %}<tfoot><tr class="total-row"><td class="sticky-col">全部合计</td><td></td>
+      <td class="num">{{ totals.contract|money }}</td><td class="num">{{ totals.received|money }}</td>
+      {% for c in col_totals %}{% include "core/_cells3.html" with foot=1 %}{% endfor %}</tr></tfoot>{% endif %}
   </table>
   </div>
+  <div class="card-footer text-secondary small">贡献收益按阶段实际到账计算；分红收益（参考）= 项目股东池 × 持股份额，未扣固定费用，实际分红以季度分红结算为准。</div>
 </div>
 {% endif %}
 {% endblock %}
+{% block scripts %}<script src="{% static 'core/report.js' %}"></script>{% endblock %}

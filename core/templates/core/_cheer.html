@@ -1,0 +1,4 @@
+{% load ui %}{% if p.total <= 0 %}<span class="text-secondary">本期还没有入账收益，参与项目、推动回款就能上榜。</span>
+{% elif p.rank == 1 %}<span class="text-success">{% icon 'trophy' 16 %} 本期收益第一{% if p.lead %}，领先第二名 {{ p.lead|amount }} 元{% endif %}，继续保持！</span>
+{% elif p.gap_ahead %}<span>距上一名还差 <b>{{ p.gap_ahead|amount }}</b> 元，再推进一个回款就能追上。</span>
+{% else %}<span>与上一名并列，继续加油。</span>{% endif %}
