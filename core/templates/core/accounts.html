@@ -1,18 +1,27 @@
 {% extends "core/base.html" %}
+{% load ui %}
+{% block actions %}{% if is_gl %}<a class="btn btn-primary" href="{% url 'monthly_withdraw' %}">{% icon 'cash' 18 %}月度支出录入</a>{% endif %}{% endblock %}
 {% block content %}
-<h1>合伙人账户 {% if is_gl %}<a class="btn" href="{% url 'monthly_withdraw' %}">月度支出录入</a>{% endif %}</h1>
-<div class="hint">每人一个账户：收益入账（贡献收益、分红收益），提取出账（工资、退出资款、报销、分红）和社保公积金超额扣款。余额为负表示已预支收益。</div>
+{% include "core/_hint.html" with text="每人一个账户：收益入账（贡献收益、分红收益），提取出账（工资、退出资款、报销、分红）和社保公积金超额扣款。余额为负表示已预支收益。" %}
 {% include "core/_period.html" %}
-<div class="card"><table>
-  <tr><th>姓名</th><th>身份</th><th class="num">期初余额</th><th class="num">贡献收益</th><th class="num">分红收益</th><th class="num">社保公积金扣款</th><th class="num">提取</th><th class="num">期末余额</th><th></th></tr>
-  {% for r in rows %}
-  <tr class="link" onclick="location='{% url 'account_detail' r.partner.pk %}'">
-    <td>{{ r.partner }}</td><td>{{ r.partner.get_identity_display }}</td><td class="num">{{ r.opening }}</td>
-    <td class="num">{{ r.contribution }}</td><td class="num">{{ r.dividend }}</td><td class="num">{{ r.social_deduct }}</td>
-    <td class="num">{{ r.withdraw_total }}</td>
-    <td class="num {% if r.closing < 0 %}neg{% endif %}"><b>{{ r.closing }}</b></td>
-    <td>{% if r.closing < 0 %}<span class="neg">预支</span>{% endif %}</td>
-  </tr>
-  {% endfor %}
-</table></div>
+<div class="card">
+  <div class="table-responsive">
+  <table class="table table-vcenter card-table table-hover">
+    <thead><tr><th>姓名</th><th>身份</th><th class="num">期初余额</th><th class="num">贡献收益</th><th class="num">分红收益</th><th class="num">社保公积金扣款</th><th class="num">提取</th><th class="num">期末余额</th><th></th></tr></thead>
+    <tbody>
+    {% for r in rows %}
+    <tr class="link" onclick="location='{% url 'account_detail' r.partner.pk %}'">
+      <td><div class="d-flex align-items-center gap-2"><span class="avatar avatar-xs bg-primary-lt">{{ r.partner.name|slice:":1" }}</span><b>{{ r.partner }}</b></div></td>
+      <td><span class="badge {% if r.partner.identity == 'GP' %}bg-blue-lt{% elif r.partner.identity == 'LP' %}bg-azure-lt{% else %}bg-secondary-lt{% endif %}">{{ r.partner.get_identity_display }}</span></td>
+      <td class="num">{{ r.opening|money }}</td>
+      <td class="num">{{ r.contribution|money }}</td><td class="num">{{ r.dividend|money }}</td><td class="num">{{ r.social_deduct|money }}</td>
+      <td class="num">{{ r.withdraw_total|money }}</td>
+      <td class="num"><b>{{ r.closing|money }}</b></td>
+      <td>{% if r.closing < 0 %}<span class="badge bg-red-lt">预支</span>{% endif %}</td>
+    </tr>
+    {% endfor %}
+    </tbody>
+  </table>
+  </div>
+</div>
 {% endblock %}

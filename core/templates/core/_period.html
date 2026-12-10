@@ -1,5 +1,10 @@
-<form method="get" class="card">
-  期间 <input type="date" name="start" value="{{ start|date:'Y-m-d' }}"> 至 <input type="date" name="end" value="{{ end|date:'Y-m-d' }}">
-  <button class="btn ghost">查询</button>
-  {% if export %}<button class="btn ghost" name="export" value="1">导出 Excel</button>{% endif %}
-</form>
+{% load ui %}
+<form method="get" class="card mb-3"><div class="card-body py-2 d-flex flex-wrap align-items-center gap-2 filter-bar">
+  <span class="text-secondary">期间</span>
+  <input type="date" class="form-control" name="start" value="{{ start|date:'Y-m-d' }}">
+  <span class="text-secondary">至</span>
+  <input type="date" class="form-control" name="end" value="{{ end|date:'Y-m-d' }}">
+  <button class="btn btn-primary">{% icon 'search' 18 %}查询</button>
+  {% if export %}<button class="btn" name="export" value="1">{% icon 'file-spreadsheet' 18 %}导出 Excel</button>{% endif %}
+  {% if export_url %}<a class="btn" href="{{ export_url }}?start={{ start|date:'Y-m-d' }}&end={{ end|date:'Y-m-d' }}">{% icon 'file-spreadsheet' 18 %}导出 Excel</a>{% endif %}
+</div></form>

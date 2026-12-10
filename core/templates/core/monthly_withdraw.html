@@ -1,25 +1,35 @@
 {% extends "core/base.html" %}
+{% load ui %}
+{% block actions %}<a class="btn" href="{% url 'account_list' %}">{% icon 'arrow-left' 18 %}合伙人账户</a>{% endblock %}
 {% block content %}
-<h1>月度支出录入</h1>
-<div class="hint">录入本月实际发给每人的金额，保存后从个人账户扣减（核销）。“本月已录”是该月已经录入的累计数，避免重复录入。</div>
-<form method="get" class="card">
-  年 <input name="year" type="number" value="{{ year }}" style="width:90px"> 月 <input name="month" type="number" min="1" max="12" value="{{ month }}" style="width:60px">
-  <button class="btn ghost">切换</button>
-</form>
-{% if errors %}<ul class="errorlist">{% for e in errors %}<li>{{ e }}</li>{% endfor %}</ul>{% endif %}
+{% include "core/_hint.html" with text="录入本月实际发给每人的金额，保存后从个人账户扣减（核销）。“本月已录”是该月已经录入的累计数，避免重复录入。" %}
+<form method="get" class="card mb-3"><div class="card-body py-2 d-flex flex-wrap align-items-center gap-2 filter-bar">
+  <span class="text-secondary">年</span><input name="year" type="number" class="form-control" value="{{ year }}" style="width:100px">
+  <span class="text-secondary">月</span><input name="month" type="number" class="form-control" min="1" max="12" value="{{ month }}" style="width:80px">
+  <button class="btn">切换</button>
+</div></form>
+{% if errors %}<div class="alert alert-danger">{% for e in errors %}<div>{{ e }}</div>{% endfor %}</div>{% endif %}
 <form method="post" class="card">{% csrf_token %}
   <input type="hidden" name="year" value="{{ year }}"><input type="hidden" name="month" value="{{ month }}">
-  <p>支出日期 <input type="date" name="date" value="{{ date|date:'Y-m-d' }}">　说明 <input name="note" placeholder="{{ year }}-{{ month|stringformat:'02d' }} 实际支出"></p>
-  <table>
-    <tr><th>姓名</th><th class="num">当前余额</th>{% for k in kinds %}<th>{{ k }}（本月已录）</th>{% endfor %}</tr>
+  <div class="card-header"><h3 class="card-title">{{ year }} 年 {{ month }} 月实际支出</h3></div>
+  <div class="card-body border-bottom d-flex flex-wrap gap-2 align-items-center filter-bar">
+    <span class="text-secondary">支出日期</span><input type="date" class="form-control" name="date" value="{{ date|date:'Y-m-d' }}">
+    <span class="text-secondary">说明</span><input name="note" class="form-control" style="min-width:240px" placeholder="{{ year }}-{{ month|stringformat:'02d' }} 实际支出">
+  </div>
+  <div class="table-responsive">
+  <table class="table table-vcenter card-table table-edit">
+    <thead><tr><th>姓名</th><th class="num">当前余额</th>{% for k in kinds %}<th>{{ k }}<div class="small fw-normal">本月已录</div></th>{% endfor %}</tr></thead>
+    <tbody>
     {% for r in rows %}
-    <tr><td>{{ r.partner }}</td><td class="num {% if r.balance < 0 %}neg{% endif %}">{{ r.balance }}</td>
+    <tr><td><b>{{ r.partner }}</b></td><td class="num">{{ r.balance|money }}</td>
       {% for key in kind_keys %}{% with done=r.done|slice:forloop.counter|last %}
-      <td><input name="{{ r.partner.pk }}-{{ key }}" inputmode="decimal" style="width:110px"> <span class="help">{{ done }}</span></td>
+      <td><input name="{{ r.partner.pk }}-{{ key }}" inputmode="decimal" class="form-control form-control-sm text-end" placeholder="0.00"><div class="small text-secondary text-end mt-1">已录 {{ done|amount }}</div></td>
       {% endwith %}{% endfor %}
     </tr>
     {% endfor %}
+    </tbody>
   </table>
-  <p><button class="btn">保存</button></p>
+  </div>
+  <div class="card-footer"><button class="btn btn-primary">{% icon 'check' 18 %}保存</button></div>
 </form>
 {% endblock %}

@@ -1,3 +1,6 @@
+import datetime as dt
+from decimal import Decimal
+
 from django.contrib import messages
 from django.contrib.auth.mixins import LoginRequiredMixin, UserPassesTestMixin
 from django.db import transaction
@@ -24,15 +27,37 @@ class GLRequired(LoginRequiredMixin, UserPassesTestMixin):
 
 
 class Home(LoginRequiredMixin, TemplateView):
+    """仪表盘：只读汇总，不写数据。"""
+
     template_name = "core/home.html"
 
     def get_context_data(self, **kw):
         ctx = super().get_context_data(**kw)
+        received = m.PaymentStage.objects.exclude(received_date=None).aggregate(s=Sum("received_amount"))["s"] or 0
+        contract = m.Project.objects.aggregate(s=Sum("contract_amount"))["s"] or 0
+        today = dt.date.today()
+        year, quarter = today.year, (today.month - 1) // 3 + 1
+        people = list(m.Partner.objects.filter(active=True).order_by("id"))
+        balances = [(p, svc.balance(p)) for p in people]
+        max_abs = max([abs(b) for _, b in balances] or [0]) or 1
+        projects = (m.Project.objects.select_related("rule")
+                    .annotate(got=Sum("stages__received_amount", filter=Q(stages__received_date__isnull=False)))
+                    .order_by("-id")[:8])
         ctx.update(
-            partners=m.Partner.objects.filter(active=True).count(),
+            partners=len(people),
             projects=m.Project.objects.count(),
-            received=m.PaymentStage.objects.exclude(received_date=None).aggregate(s=Sum("received_amount"))["s"] or 0,
+            received=received,
+            contract_total=contract,
+            pending=contract - received,
             company_balance=svc.company_balance(),
+            year=year, quarter=quarter,
+            q=svc.preview_quarter(year, quarter),
+            balances=[{"partner": p, "balance": b, "bar": int(abs(b) * 100 / max_abs)} for p, b in balances],
+            balance_total=sum((b for _, b in balances), Decimal(0)),
+            project_rows=projects,
+            upcoming=m.PaymentStage.objects.filter(received_date=None).select_related("project")
+                     .order_by("planned_date", "id")[:6],
+            settlements=m.DividendSettlement.objects.filter(reversed=False).order_by("-year", "-quarter")[:4],
         )
         return ctx
 
@@ -57,12 +82,27 @@ class SimpleList(LoginRequiredMixin, ListView):
                 cells.append("✓" if val is True else "" if val in (False, None) else val)
             url = reverse(self.edit_url, args=[obj.pk]) if self.edit_url and self.can_edit(obj) else None
             rows.append({"cells": cells, "url": url})
-        ctx.update(title=self.title, headers=[h for _, h in self.columns], rows=rows,
+        kinds = [self.column_kind(attr, [r["cells"][i] for r in rows]) for i, (attr, _) in enumerate(self.columns)]
+        for r in rows:
+            r["cells"] = list(zip(r["cells"], kinds))
+        ctx.update(title=self.title, headers=list(zip([h for _, h in self.columns], kinds)), rows=rows,
                    create_url=reverse(self.create_url) if self.create_url else None)
         return ctx
 
     def can_edit(self, obj):
         return True
+
+    def column_kind(self, attr, values):
+        """显示格式：money 金额（右对齐千分位）、pct 比例、空=普通文本。"""
+        try:
+            field = self.model._meta.get_field(attr)
+        except Exception:
+            field = None
+        if field is not None and getattr(field, "decimal_places", None) is not None:
+            return "pct" if field.decimal_places > 2 else "money"
+        if any(isinstance(v, Decimal) for v in values):
+            return "money"
+        return ""
 
 
 class SimpleForm(GLRequired):
@@ -155,7 +195,7 @@ class CompanyList(SimpleList):
 
     def get_context_data(self, **kw):
         ctx = super().get_context_data(**kw)
-        ctx["summary"] = f"当前余额：{svc.company_balance()}"
+        ctx["summary_label"], ctx["summary_value"] = "当前余额", svc.company_balance()
         ctx["hint"] = "公司账户流水只增不改。录入初始余额，或用“调整”追加更正。"
         return ctx
 
@@ -326,6 +366,8 @@ class ProjectDetail(LoginRequiredMixin, DetailView):
         ctx["report"] = svc.project_report(self.object)
         ctx["assignments"] = self.object.assignments.select_related("role", "partner")
         ctx["salaries"] = self.object.salaries.all()
+        received = sum((r["stage"].received_amount for r in ctx["report"]["stages"] if r["stage"].received_date), Decimal(0))
+        ctx["received"], ctx["pending"] = received, self.object.contract_amount - received
         return ctx
 
 

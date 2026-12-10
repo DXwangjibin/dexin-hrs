@@ -1,13 +1,27 @@
 {% extends "core/base.html" %}
 {% block title %}登录{% endblock %}
-{% block content %}
-<div class="card" style="max-width:360px;margin:80px auto">
-  <h1>德信收益分配 · 登录</h1>
-  <form method="post">{% csrf_token %}
-    {% if form.errors %}<p class="errorlist">用户名或密码错误</p>{% endif %}
-    <p><label>用户名<br>{{ form.username }}</label></p>
-    <p><label>密码<br>{{ form.password }}</label></p>
-    <button class="btn">登录</button>
-  </form>
+{% block bare %}
+<div class="login-bg d-flex flex-column justify-content-center py-5">
+  <div class="container container-tight">
+    <div class="text-center mb-4 d-flex align-items-center justify-content-center gap-2 text-white">
+      {% include "core/partials/logo.svg" with size=48 %}
+      <div class="text-start brand-text"><b style="font-size:1.4rem">德信收益分配</b><small>DEXIN · HRS</small></div>
+    </div>
+    <div class="card card-md shadow-lg">
+      <div class="card-body">
+        <h2 class="h2 text-center mb-4">登录系统</h2>
+        <form method="post">{% csrf_token %}
+          {% if form.errors %}<div class="alert alert-danger">用户名或密码错误</div>{% endif %}
+          <div class="mb-3"><label class="form-label" for="{{ form.username.id_for_label }}">用户名</label>
+            <input type="text" name="username" id="{{ form.username.id_for_label }}" class="form-control" autocomplete="username" autofocus required value="{{ form.username.value|default:'' }}"></div>
+          <div class="mb-3"><label class="form-label" for="{{ form.password.id_for_label }}">密码</label>
+            <input type="password" name="password" id="{{ form.password.id_for_label }}" class="form-control" autocomplete="current-password" required></div>
+          <input type="hidden" name="next" value="{{ next }}">
+          <div class="form-footer"><button class="btn btn-primary w-100">登录</button></div>
+        </form>
+      </div>
+    </div>
+    <div class="text-center text-white-50 small mt-3">合伙企业项目制收益分配系统</div>
+  </div>
 </div>
 {% endblock %}

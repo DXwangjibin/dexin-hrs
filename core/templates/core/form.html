@@ -1,18 +1,23 @@
 {% extends "core/base.html" %}
+{% load ui %}
+{% block actions %}<a class="btn" href="javascript:history.back()">{% icon 'arrow-left' 18 %}返回</a>{% endblock %}
 {% block content %}
-<h1>{{ title }}</h1>
-{% if hint %}<div class="hint">{{ hint }}</div>{% endif %}
+{% if hint %}{% include "core/_hint.html" with text=hint %}{% endif %}
 <form method="post" class="card">{% csrf_token %}
-  {% include "core/_fields.html" %}
-  <p style="margin-top:16px">
-    <button class="btn">保存</button>
-    <a class="btn ghost" href="javascript:history.back()">返回</a>
-    {% if delete_url %}<a class="btn danger" style="float:right" href="{{ delete_url }}">删除</a>{% endif %}
-  </p>
+  <div class="card-body">{% include "core/_fields.html" %}</div>
+  <div class="card-footer d-flex gap-2">
+    <button class="btn btn-primary">{% icon 'check' 18 %}保存</button>
+    <a class="btn" href="javascript:history.back()">返回</a>
+    {% if delete_url %}<a class="btn btn-outline-danger ms-auto" href="{{ delete_url }}">{% icon 'trash' 18 %}删除</a>{% endif %}
+  </div>
 </form>
 {% if test_email %}
-<form method="post" action="{% url 'test_email' %}" class="card">{% csrf_token %}
-  <b>发送测试邮件</b>（先保存 SMTP 配置）　收件邮箱 <input name="to" type="email" required> <button class="btn ghost">发送</button>
+<form method="post" action="{% url 'test_email' %}" class="card mt-3">{% csrf_token %}
+  <div class="card-header"><h3 class="card-title">发送测试邮件</h3><div class="card-subtitle ms-2">先保存 SMTP 配置</div></div>
+  <div class="card-body d-flex flex-wrap gap-2 filter-bar">
+    <input name="to" type="email" class="form-control" placeholder="收件邮箱" required style="min-width:260px">
+    <button class="btn">{% icon 'send' 18 %}发送</button>
+  </div>
 </form>
 {% endif %}
 {% endblock %}

@@ -1,23 +1,34 @@
 {% extends "core/base.html" %}
+{% load ui %}
 {% block content %}
-<h1>对账表邮件</h1>
-<div class="hint">每月 {{ cfg.statement_day }} 号由定时任务自动发送上月对账表（含账户流水 Excel 附件），已成功发送的不会重复发。
-  当前 SMTP：{% if smtp.host %}{{ smtp.host }}（来源：{{ smtp.source }}，发件人 {{ smtp.from_email }}）{% else %}<span class="neg">未配置</span>，请在系统参数中填写{% endif %}。</div>
+<div class="alert alert-info mb-3">每月 {{ cfg.statement_day }} 号由定时任务自动发送上月对账表（含账户流水 Excel 附件），已成功发送的不会重复发。
+  当前 SMTP：{% if smtp.host %}<b>{{ smtp.host }}</b>（来源：{{ smtp.source }}，发件人 {{ smtp.from_email }}）{% else %}<span class="amt-neg">未配置</span>，请在系统参数中填写{% endif %}。</div>
 {% if is_gl %}
-<form method="post" class="card">{% csrf_token %}
-  <b>手动发送</b>　年 <input name="year" type="number" value="{{ year }}" style="width:90px"> 月 <input name="month" type="number" min="1" max="12" value="{{ month }}" style="width:60px">
-  <label><input type="checkbox" name="force" value="1"> 已发送过的也重发</label>
-  <div style="margin:8px 0">收件人（不选=全部有邮箱的在职人员）：
-    {% for p in people %}<label style="margin-right:10px"><input type="checkbox" name="partner" value="{{ p.pk }}" {% if not p.email %}disabled{% endif %}> {{ p }}{% if not p.email %}（无邮箱）{% endif %}</label>{% endfor %}
+<form method="post" class="card mb-3">{% csrf_token %}
+  <div class="card-header"><h3 class="card-title">手动发送</h3></div>
+  <div class="card-body">
+    <div class="d-flex flex-wrap align-items-center gap-2 filter-bar mb-3">
+      <span class="text-secondary">年</span><input name="year" type="number" class="form-control" value="{{ year }}" style="width:100px">
+      <span class="text-secondary">月</span><input name="month" type="number" class="form-control" min="1" max="12" value="{{ month }}" style="width:80px">
+      <label class="form-check form-check-inline ms-2 mb-0"><input class="form-check-input" type="checkbox" name="force" value="1"><span class="form-check-label">已发送过的也重发</span></label>
+    </div>
+    <div class="form-label">收件人 <span class="text-secondary fw-normal">（不选 = 全部有邮箱的在职人员）</span></div>
+    <div>{% for p in people %}<label class="form-check form-check-inline"><input class="form-check-input" type="checkbox" name="partner" value="{{ p.pk }}" {% if not p.email %}disabled{% endif %}><span class="form-check-label">{{ p }}{% if not p.email %}<span class="text-secondary">（无邮箱）</span>{% endif %}</span></label>{% endfor %}</div>
   </div>
-  <button class="btn">发送</button>
+  <div class="card-footer"><button class="btn btn-primary">{% icon 'send' 18 %}发送</button></div>
 </form>
 {% endif %}
-<h2>发送记录</h2>
-<div class="card"><table>
-  <tr><th>时间</th><th>人员</th><th>月份</th><th>邮箱</th><th>结果</th></tr>
-  {% for l in logs %}<tr><td>{{ l.sent_at|date:"Y-m-d H:i" }}</td><td>{{ l.partner }}</td><td>{{ l.year }}-{{ l.month|stringformat:"02d" }}</td><td>{{ l.email }}</td>
-    <td>{% if l.ok %}成功{% else %}<span class="neg">失败：{{ l.error|truncatechars:80 }}</span>{% endif %}</td></tr>
-  {% empty %}<tr><td colspan="5" style="color:#999">暂无</td></tr>{% endfor %}
-</table></div>
+<div class="card">
+  <div class="card-header"><h3 class="card-title">发送记录</h3></div>
+  <div class="table-responsive">
+  <table class="table table-vcenter card-table">
+    <thead><tr><th>时间</th><th>人员</th><th>月份</th><th>邮箱</th><th>结果</th></tr></thead>
+    <tbody>
+    {% for l in logs %}<tr><td class="text-secondary">{{ l.sent_at|date:"Y-m-d H:i" }}</td><td>{{ l.partner }}</td><td>{{ l.year }}-{{ l.month|stringformat:"02d" }}</td><td>{{ l.email }}</td>
+      <td>{% if l.ok %}<span class="badge bg-green-lt">成功</span>{% else %}<span class="badge bg-red-lt">失败</span> <span class="text-danger small">{{ l.error|truncatechars:80 }}</span>{% endif %}</td></tr>
+    {% empty %}<tr><td colspan="5" class="empty">暂无</td></tr>{% endfor %}
+    </tbody>
+  </table>
+  </div>
+</div>
 {% endblock %}
