@@ -1,24 +1,32 @@
 {% extends "core/base.html" %}
 {% load ui %}
+{% block actions %}
+  <a class="btn" href="?export=1">{% icon 'file-spreadsheet' 18 %}导出 Excel</a>
+{% endblock %}
 {% block content %}
-{% include "core/_period.html" with export=1 %}
+{% include "core/_hint.html" with text="与「项目收益报表」是同一组数据的两个视角：这里每行一个人，列出他从各个项目取得的收益；项目报表是每行一个项目，列出该项目里各人的收益。本表不分阶段，阶段明细请看项目收益报表的「分阶段」视图。" %}
 <div class="card">
   <div class="table-responsive">
-  <table class="table table-vcenter card-table table-hover">
-    <thead><tr><th>姓名</th>{% for p in projects %}<th class="num" title="{{ p.name }}">{{ p.code }}</th>{% endfor %}
-      <th class="num">贡献收益</th><th class="num">分红收益</th><th class="num">收益合计</th><th class="num">社保扣款</th><th class="num">提取</th><th class="num">期末余额</th></tr></thead>
+  <table class="table table-vcenter card-table table-hover table-bordered-x">
+    <thead>
+    <tr><th rowspan="2">人员</th><th rowspan="2">身份</th>
+      {% for p in projects %}<th colspan="3" class="text-center border-start" title="{{ p.name }}">{{ p.code }}</th>{% endfor %}
+      <th colspan="3" class="text-center border-start">合计</th></tr>
+    <tr>{% for p in projects %}<th class="num border-start">贡献</th><th class="num">分红(参考)</th><th class="num">合计</th>{% endfor %}
+      <th class="num border-start">贡献</th><th class="num">分红(参考)</th><th class="num">合计</th></tr>
+    </thead>
     <tbody>
     {% for r in rows %}
-    <tr class="link" onclick="location='{% url 'account_detail' r.partner.pk %}'">
-      <td><b>{{ r.partner }}</b></td>{% for c in r.project_cells %}<td class="num text-secondary">{{ c|money }}</td>{% endfor %}
-      <td class="num">{{ r.contribution|money }}</td><td class="num">{{ r.dividend|money }}</td><td class="num"><b>{{ r.income_total|money }}</b></td>
-      <td class="num">{{ r.social_deduct|money }}</td><td class="num">{{ r.withdraw_total|money }}</td>
-      <td class="num"><b>{{ r.closing|money }}</b></td>
+    <tr>
+      <td class="text-nowrap"><b>{{ r.partner }}</b></td>
+      <td><span class="badge bg-blue-lt">{{ r.partner.get_identity_display }}</span></td>
+      {% for c in r.cells %}<td class="num border-start">{{ c.contribution|money }}</td><td class="num text-secondary">{{ c.dividend_est|money }}</td><td class="num"><b>{{ c.total|money }}</b></td>{% endfor %}
+      <td class="num border-start">{{ r.contribution|money }}</td><td class="num text-secondary">{{ r.dividend_est|money }}</td><td class="num"><b>{{ r.total|money }}</b></td>
     </tr>
-    {% endfor %}
+    {% empty %}<tr><td colspan="99" class="empty">暂无人员</td></tr>{% endfor %}
     </tbody>
   </table>
   </div>
-  <div class="card-footer text-secondary small">各项目列为该期间的贡献收益。分红收益为期间内季度结算实际分到的金额（已扣固定费用）。</div>
+  <div class="card-footer text-secondary small">贡献收益按阶段实际到账计算；分红收益（参考）= 项目股东池 × 持股份额，未扣固定费用，实际分红以季度结算为准。与「项目收益报表」数字一致，只是行列互换；社保扣款、提取和账户余额在「人员账户」查看。</div>
 </div>
 {% endblock %}

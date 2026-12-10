@@ -1,6 +1,7 @@
-# DexinHRS 合伙企业项目制收益分配系统
+# 德新科技 收益分配系统
 
-Python + Django + SQLite。
+合伙企业项目制收益分配与合伙人账户（Python + Django + SQLite）。
+页面、邮件和后台显示的公司名、系统名集中在 `config/settings.py`，可用 `.env` 的 `HRS_COMPANY_NAME`、`HRS_SYSTEM_NAME` 覆盖。
 
 ```bash
 pip install -r requirements.txt

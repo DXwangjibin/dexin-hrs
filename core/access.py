@@ -14,8 +14,10 @@ ALL, OWN = "all", "own"
 
 # 首次登录强制改密码时允许访问的页面
 PASSWORD_ALLOWED = {"password_change", "password_change_done", "logout", "login"}
-# 只能看自己的账号允许访问的页面
-OWN_ALLOWED = PASSWORD_ALLOWED | {"my_account", "ledger_export"}
+# 只能看自己的账号允许访问的页面：只有“我的账户”，以及它页内表单用到的动作地址
+OWN_ALLOWED = PASSWORD_ALLOWED | {
+    "my_account", "ledger_export", "assignment_decide", "project_progress",
+}
 
 
 def is_gl(user) -> bool:
@@ -57,6 +59,9 @@ class AccessMiddleware:
             if p and p.must_change_password and name not in PASSWORD_ALLOWED:
                 return redirect("password_change")
             if scope(user) == OWN and name not in OWN_ALLOWED:
+                from django.contrib import messages
+
+                messages.info(request, "您当前只能查看自己的账户；如需查看全部数据，请联系 GL 开通。")
                 return redirect("my_account")
             if scope(user) == OWN and name == "ledger_export" and (not p or match.kwargs.get("pk") != p.pk):
                 return HttpResponseForbidden("只能导出自己的流水")

@@ -1,4 +1,4 @@
-/* 德信收益分配：在 Tabler 基础上的少量定制 */
+/* 德新科技 收益分配系统：在 Tabler 基础上的少量定制 */
 :root {
   --tblr-font-sans-serif: -apple-system, BlinkMacSystemFont, "PingFang SC", "Hiragino Sans GB", "Microsoft YaHei", "Segoe UI", Roboto, "Helvetica Neue", sans-serif;
   --tblr-primary: #2f6fed;
@@ -34,9 +34,19 @@ body { font-feature-settings: "tnum"; }
 .table tbody tr.link { cursor: pointer; }
 .table tbody tr.link:hover td { background: rgba(47,111,237,.05); }
 .table tr.total-row td { font-weight: 600; background: var(--tblr-bg-surface-tertiary, #f6f8fb); }
+/* 纵向分割线：列与列之间加竖线，表头（含二级表头）同样生效 */
+.table th, .table td { border-right: 1px solid var(--tblr-border-color, rgba(0, 0, 0, .1)); }
+.table th:last-child, .table td:last-child { border-right: 0; }
+/* 右侧操作列：表格横向滚动时保持可见，不用拖到最右才看到“编辑” */
+.table td.col-actions, .table th.col-actions { position: sticky; right: 0; z-index: 1; background-color: #fff; box-shadow: -1px 0 0 rgba(0,0,0,.08); }
+.table thead th.col-actions { background-color: #f6f8fb; }
+.table tbody tr.link:hover td.col-actions { background-color: #f5f8ff; }
 .table-edit td { padding: .35rem .4rem; }
 .table-edit .form-control, .table-edit .form-select { min-width: 110px; }
 .table-edit .form-check-input { margin-top: .5rem; }
+/* 合同额：点击弹出付款阶段与回款情况 */
+.amount-link { color: inherit; text-decoration: underline dotted; text-underline-offset: 3px; cursor: pointer; }
+.amount-link:hover { color: var(--tblr-primary, #2f6fed); }
 .empty { color: var(--tblr-secondary); text-align: center; padding: 2rem !important; }
 
 /* 指标卡 */

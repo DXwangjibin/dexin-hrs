@@ -17,8 +17,8 @@ class AccessTest(TestCase):
         self.client.force_login(self.gl)
 
     def create_account(self, person, username):
-        r = self.client.post(reverse("partner_account", args=[person.pk]),
-                             {"action": "create", "username": username}, follow=True)
+        r = self.client.post(reverse("partner_list"),
+                             {"action": "create", "pk": person.pk, "username": username}, follow=True)
         msg = [str(m) for m in r.context["messages"]][0]
         return re.search(r"初始密码：(\w+)", msg).group(1)
 
@@ -32,11 +32,11 @@ class AccessTest(TestCase):
         self.assertRedirects(c.get(reverse("home")), reverse("password_change"))
         r = c.post(reverse("password_change"), {"old_password": pw, "new_password1": "Dexin-2026-ok",
                                                 "new_password2": "Dexin-2026-ok"})
-        self.assertRedirects(r, reverse("home"))
+        self.assertRedirects(r, reverse("my_account"))
         self.ls.refresh_from_db()
         self.assertFalse(self.ls.must_change_password)
         self.assertEqual(c.get(reverse("report_partners")).status_code, 200)  # 合伙人可看全部
-        self.assertEqual(c.get(reverse("project_create")).status_code, 403)    # 但只读
+        self.assertEqual(c.post(reverse("project_list"), {"action": "save"}).status_code, 403)  # 但只读
         self.assertContains(c.get(reverse("my_account")), "李四")
 
     def test_staff_sees_only_own(self):
@@ -48,7 +48,6 @@ class AccessTest(TestCase):
         c.login(username="xiaozhao", password=pw)
         for name in ("home", "project_list", "report_partners", "account_list", "company_list"):
             self.assertRedirects(c.get(reverse(name)), reverse("my_account"), msg_prefix=name)
-        self.assertRedirects(c.get(reverse("account_detail", args=[self.zs.pk])), reverse("my_account"))
         r = c.get(reverse("my_account"))
         self.assertContains(r, "P001")
         self.assertNotContains(r, "张三")
@@ -62,24 +61,25 @@ class AccessTest(TestCase):
     def test_reset_disable_and_gl(self):
         self.create_account(self.ww, "wangwu")
         self.ww.refresh_from_db()
-        url = reverse("partner_account", args=[self.ww.pk])
-        r = self.client.post(url, {"action": "reset"}, follow=True)
+        url = reverse("partner_list")
+        r = self.client.post(url, {"action": "reset", "pk": self.ww.pk}, follow=True)
         pw = re.search(r"新密码：(\w+)", [str(m) for m in r.context["messages"]][0]).group(1)
         self.assertTrue(self.client_class().login(username="wangwu", password=pw))
-        self.client.post(url, {"action": "toggle_active"})
+        self.client.post(url, {"action": "toggle_active", "pk": self.ww.pk})
         self.assertFalse(self.client_class().login(username="wangwu", password=pw))
-        self.client.post(url, {"action": "toggle_active"})
-        self.client.post(url, {"action": "toggle_gl"})
+        self.client.post(url, {"action": "toggle_active", "pk": self.ww.pk})
+        self.client.post(url, {"action": "toggle_gl", "pk": self.ww.pk})
         self.ww.user.refresh_from_db()
         self.assertTrue(self.ww.user.groups.filter(name="GL").exists())
 
     def test_duplicate_username_and_inactive_person(self):
         self.create_account(self.ww, "wangwu")
-        r = self.client.post(reverse("partner_account", args=[self.ls.pk]),
-                             {"action": "create", "username": "wangwu"}, follow=True)
+        r = self.client.post(reverse("partner_list"),
+                             {"action": "create", "pk": self.ls.pk, "username": "wangwu"}, follow=True)
         self.assertContains(r, "已被使用")
-        data = {"name": "王五", "identity": "LP", "share_ratio": "0.3", "receives_dividend": "on", "insured": "on"}
-        self.client.post(reverse("partner_edit", args=[self.ww.pk]), data)  # 取消“在职”
+        data = {"action": "save", "pk": self.ww.pk, "name": "王五", "identity": "LP", "share_ratio": "0.3",
+                "receives_dividend": "on", "insured": "on"}
+        self.client.post(reverse("partner_list"), data)  # 取消“在职”
         self.ww.refresh_from_db()
         self.assertFalse(self.ww.user.is_active)
 

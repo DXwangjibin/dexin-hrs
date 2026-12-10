@@ -70,6 +70,15 @@ def absval(v):
 
 
 @register.filter
+def sub(a, b):
+    """两数相减（金额用），如 合同额 - 已到账。"""
+    x, y = _dec(a), _dec(b)
+    if x is None or y is None:
+        return ""
+    return x - y
+
+
+@register.filter
 def cell(v, kind=""):
     """通用列表单元格：金额/比例/日期/勾选。"""
     if kind == "pct":

@@ -1,5 +1,7 @@
 import datetime as dt
+from decimal import Decimal as D
 
+from django.conf import settings
 from django.contrib.auth.models import Group, User
 from django.core import mail
 from django.test import TestCase
@@ -21,9 +23,7 @@ class MailTest(TestCase):
 
     def test_password_encrypted_and_not_rendered(self):
         self.client.force_login(self.gl)
-        data = {"partner_base": "7000", "staff_base": "5000", "social_company_rate": "0.26",
-                "social_personal_rate": "0.1", "fund_company_rate": "0.1", "fund_personal_rate": "0.1",
-                "retain_ratio": "0", "smtp_host": "smtp.example.com", "smtp_port": "465", "smtp_security": "ssl",
+        data = {"action": "email", "smtp_host": "smtp.example.com", "smtp_port": "465", "smtp_security": "ssl",
                 "smtp_user": "hr@example.com", "smtp_password": "s3cret-code", "smtp_from": "hr@example.com",
                 "statement_cc": "", "statement_day": "5"}
         self.client.post(reverse("settings"), data)
@@ -36,6 +36,32 @@ class MailTest(TestCase):
         self.client.post(reverse("settings"), data)
         self.assertEqual(SystemSetting.get().smtp_password, "s3cret-code")
         self.assertEqual(mailer.smtp_config()["source"], "系统参数")
+
+    def test_settings_page_has_two_cards(self):
+        self.client.force_login(self.gl)
+        r = self.client.get(reverse("settings"))
+        self.assertContains(r, "常规参数")
+        self.assertContains(r, "邮件设置")
+        for name in ("partner_base", "retain_ratio", "smtp_host", "statement_day"):
+            self.assertContains(r, f'name="{name}"')
+
+    def test_general_and_email_settings_are_independent(self):
+        self.client.force_login(self.gl)
+        self.client.post(reverse("settings"), {
+            "action": "email",
+            "smtp_host": "smtp.example.com", "smtp_port": "465", "smtp_security": "ssl",
+            "smtp_user": "hr@example.com", "smtp_password": "s3cret-code", "smtp_from": "",
+            "statement_cc": "", "statement_day": "8"})
+        self.client.post(reverse("settings"), {
+            "action": "general",
+            "partner_base": "8000", "staff_base": "5000", "social_company_rate": "0.26",
+            "social_personal_rate": "0.1", "fund_company_rate": "0.1", "fund_personal_rate": "0.1",
+            "retain_ratio": "0"})
+        cfg = SystemSetting.get()
+        self.assertEqual(cfg.partner_base, D("8000"))
+        self.assertEqual(cfg.smtp_host, "smtp.example.com")
+        self.assertEqual(cfg.statement_day, 8)
+        self.assertEqual(cfg.smtp_password, "s3cret-code")
 
     def test_statement_content_and_no_duplicates(self):
         logs = mailer.send_statements(2026, 6)
@@ -59,8 +85,11 @@ class MailTest(TestCase):
 
     def test_pages(self):
         self.client.force_login(self.gl)
-        self.assertEqual(self.client.get(reverse("statements")).status_code, 200)
-        self.client.post(reverse("statements"), {"year": 2026, "month": 5, "partner": [self.ls.pk]})
+        self.assertEqual(self.client.get(reverse("monthly_settlement")).status_code, 200)
+        self.client.post(reverse("monthly_settlement"),
+                         {"action": "statements", "mail_year": 2026, "mail_month": 5, "partner": [self.ls.pk]})
         self.assertEqual([m.to for m in mail.outbox], [["ls@example.com"]])
-        self.client.post(reverse("test_email"), {"to": "x@example.com"})
-        self.assertEqual(mail.outbox[-1].subject, "【德信收益分配】测试邮件")
+        self.assertTrue(mail.outbox[-1].subject.startswith(f"【{settings.COMPANY_NAME}】"))
+        self.assertIn(settings.SYSTEM_NAME, mail.outbox[-1].alternatives[0][0])
+        self.client.post(reverse("settings"), {"action": "test_email", "to": "x@example.com"})
+        self.assertEqual(mail.outbox[-1].subject, f"【{settings.SYSTEM_NAME}】测试邮件")

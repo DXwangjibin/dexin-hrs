@@ -1,0 +1,89 @@
+{% extends "core/base.html" %}
+{% load ui %}
+{% block content %}
+{% include "core/_hint.html" with text="每月的固定动作都在本页完成：核销实际支出、计提社保公积金、发送对账邮件。季度分红在左侧菜单“季度结算”里做。" %}
+<form method="get" class="card mb-3"><div class="card-body py-2 d-flex flex-wrap align-items-center gap-2 filter-bar">
+  <span class="text-secondary">年</span><input name="year" type="number" class="form-control" value="{{ year }}" style="width:100px">
+  <span class="text-secondary">月</span><input name="month" type="number" class="form-control" min="1" max="12" value="{{ month }}" style="width:80px">
+  <button class="btn">{% icon 'search' 18 %}切换</button>
+  {% if settled %}<span class="badge bg-green-lt ms-2">所在季度已结算</span>{% endif %}
+</div></form>
+
+{% if errors %}<div class="alert alert-danger">{% for e in errors %}<div>{{ e }}</div>{% endfor %}</div>{% endif %}
+
+<div class="card mb-3">
+  <div class="card-header"><h3 class="card-title">{% icon 'wallet' 18 %} 支出核销</h3>
+    <div class="card-subtitle ms-2">录入本月实际发给每人的金额，保存后从个人账户扣减；“本月已录”是该月已录入的累计数，避免重复录入</div></div>
+  {% if is_gl %}
+  <form method="post" onsubmit="return confirm('确认录入本月支出？保存后将从个人账户扣减，录错需另做调整。')">{% csrf_token %}
+    <input type="hidden" name="year" value="{{ year }}"><input type="hidden" name="month" value="{{ month }}">
+    <div class="card-body border-bottom d-flex flex-wrap gap-2 align-items-center filter-bar">
+      <span class="text-secondary">支出日期</span><input type="date" class="form-control" name="date" value="{{ date|date:'Y-m-d' }}">
+      <span class="text-secondary">说明</span><input name="note" class="form-control" style="min-width:240px" placeholder="{{ year }}-{{ month|stringformat:'02d' }} 实际支出">
+    </div>
+    <div class="table-responsive">
+    <table class="table table-vcenter card-table table-edit">
+      <thead><tr><th>姓名</th><th class="num">当前余额</th>{% for k in kinds %}<th>{{ k }}<div class="small fw-normal">本月已录</div></th>{% endfor %}</tr></thead>
+      <tbody>
+      {% for r in rows %}
+      <tr><td><b>{{ r.partner }}</b></td><td class="num">{{ r.balance|money }}</td>
+        {% for key in kind_keys %}{% with done=r.done|slice:forloop.counter|last %}
+        <td><input name="{{ r.partner.pk }}-{{ key }}" inputmode="decimal" class="form-control form-control-sm text-end" placeholder="0.00"><div class="small text-secondary text-end mt-1">已录 {{ done|amount }}</div></td>
+        {% endwith %}{% endfor %}
+      </tr>
+      {% endfor %}
+      </tbody>
+    </table>
+    </div>
+    <div class="card-footer"><button class="btn btn-primary">{% icon 'check' 18 %}保存本月支出</button></div>
+  </form>
+  {% else %}
+  <div class="card-body text-secondary">仅 GL 可录入。</div>
+  {% endif %}
+</div>
+
+<div class="card mb-3">
+  <div class="card-header"><h3 class="card-title">{% icon 'coin' 18 %} 社保公积金计提</h3>
+    {% if social_done %}<span class="badge bg-green-lt ms-2">已计提</span>{% else %}<span class="badge bg-yellow-lt ms-2">未计提</span>{% endif %}</div>
+  <div class="card-body text-secondary">按在册参保人头生成本月公司列支的社保、公积金费用，并从个人账户扣除超额自担部分。可重复执行，只补差额。</div>
+  <div class="card-footer">
+    {% if is_gl %}
+    <form method="post">{% csrf_token %}
+      <input type="hidden" name="action" value="social">
+      <input type="hidden" name="year" value="{{ year }}"><input type="hidden" name="month" value="{{ month }}">
+      <button class="btn btn-primary">计提 {{ year }}年{{ month }}月</button>
+    </form>
+    {% else %}<span class="text-secondary small">仅 GL 可执行</span>{% endif %}
+  </div>
+</div>
+
+<div class="card mb-3">
+  <div class="card-header"><h3 class="card-title">{% icon 'mail' 18 %} 对账邮件</h3></div>
+  <div class="card-body">
+    <div class="alert alert-info mb-3">每月 {{ cfg.statement_day }} 号由定时任务自动发送上月对账表（含账户流水 Excel 附件），已成功发送的不会重复发。
+      当前 SMTP：{% if smtp.host %}<b>{{ smtp.host }}</b>（来源：{{ smtp.source }}，发件人 {{ smtp.from_email }}）{% else %}<span class="amt-neg">未配置</span>，请在左侧菜单“系统参数”中填写{% endif %}。</div>
+    {% if is_gl %}
+    <form method="post" onsubmit="return confirm('确认发送对账表邮件？将立即发给所选收件人。')">{% csrf_token %}
+      <input type="hidden" name="action" value="statements">
+      <input type="hidden" name="year" value="{{ year }}"><input type="hidden" name="month" value="{{ month }}">
+      <div class="d-flex flex-wrap align-items-center gap-2 filter-bar mb-3">
+        <span class="text-secondary">年</span><input name="mail_year" type="number" class="form-control" value="{{ mail_year }}" style="width:100px">
+        <span class="text-secondary">月</span><input name="mail_month" type="number" class="form-control" min="1" max="12" value="{{ mail_month }}" style="width:80px">
+        <label class="form-check form-check-inline ms-2 mb-0"><input class="form-check-input" type="checkbox" name="force" value="1"><span class="form-check-label">已发送过的也重发</span></label>
+      </div>
+      <div class="form-label">收件人 <span class="text-secondary fw-normal">（不选 = 全部有邮箱的在职人员）</span></div>
+      <div>{% for p in mail_people %}<label class="form-check form-check-inline"><input class="form-check-input" type="checkbox" name="partner" value="{{ p.pk }}" {% if not p.email %}disabled{% endif %}><span class="form-check-label">{{ p }}{% if not p.email %}<span class="text-secondary">（无邮箱）</span>{% endif %}</span></label>{% endfor %}</div>
+      <div class="mt-3"><button class="btn btn-primary">{% icon 'send' 18 %}发送</button></div>
+    </form>
+    {% else %}<div class="text-secondary">仅 GL 可发送。</div>{% endif %}
+  </div>
+  <div class="table-responsive"><table class="table table-vcenter card-table">
+    <thead><tr><th>时间</th><th>人员</th><th>月份</th><th>邮箱</th><th>结果</th></tr></thead>
+    <tbody>
+    {% for l in logs %}<tr><td class="text-secondary">{{ l.sent_at|date:"Y-m-d H:i" }}</td><td>{{ l.partner }}</td><td>{{ l.year }}-{{ l.month|stringformat:"02d" }}</td><td>{{ l.email }}</td>
+      <td>{% if l.ok %}<span class="badge bg-green-lt">成功</span>{% else %}<span class="badge bg-red-lt">失败</span> <span class="text-danger small">{{ l.error|truncatechars:80 }}</span>{% endif %}</td></tr>
+    {% empty %}<tr><td colspan="5" class="empty">暂无</td></tr>{% endfor %}
+    </tbody>
+  </table></div>
+</div>
+{% endblock %}

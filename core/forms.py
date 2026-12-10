@@ -1,6 +1,8 @@
+import datetime as dt
 from decimal import Decimal
 
 from django import forms
+from django.conf import settings
 from django.core.exceptions import ValidationError
 from django.forms import inlineformset_factory
 
@@ -23,6 +25,10 @@ class PartnerForm(StyledMixin, forms.ModelForm):
         model = m.Partner
         fields = ["name", "identity", "share_ratio", "receives_dividend", "insured", "social_base", "fund_base",
                   "email", "active"]
+
+    def __init__(self, *args, **kwargs):
+        super().__init__(*args, **kwargs)
+        self.fields["active"].help_text = "取消“在职”会同时停用该人员的登录账号"
 
     def clean(self):
         data = super().clean()
@@ -121,68 +127,37 @@ class BaseStageFormSet(forms.BaseInlineFormSet):
 StageFormSet = inlineformset_factory(m.Project, m.PaymentStage, form=StageForm, formset=BaseStageFormSet, extra=1)
 
 
-class AssignmentForm(forms.ModelForm):
-    class Meta:
-        model = m.ProjectAssignment
-        fields = ["role", "partner", "percent"]
+class ProjectMemberForm(forms.Form):
+    """项目成员：选角色、人员和角色内占比，用于“成员”页增减成员。"""
 
-    def __init__(self, *args, rule=None, **kwargs):
+    role = forms.ModelChoiceField(label="角色", queryset=m.RuleRole.objects.none())
+    partner = forms.ModelChoiceField(label="人员", queryset=m.Partner.objects.filter(active=True))
+    percent = forms.DecimalField(
+        label="角色内占比", max_digits=7, decimal_places=4, help_text="填小数，0.6 表示 60%"
+    )
+
+    def __init__(self, *args, project=None, **kwargs):
         super().__init__(*args, **kwargs)
-        if rule:
-            self.fields["role"].queryset = rule.roles.all()
-        self.fields["role"].label_from_instance = lambda r: f"{r.name}（{r.ratio}）"
-        self.fields["partner"].queryset = m.Partner.objects.filter(active=True)
+        if project is not None:
+            self.fields["role"].queryset = project.rule.roles.all()
+            self.fields["role"].label_from_instance = lambda r: f"{r.name}（角色比例 {r.ratio}）"
 
-
-class BaseAssignmentFormSet(forms.BaseInlineFormSet):
-    def __init__(self, *args, rule=None, **kwargs):
-        self.rule = rule
-        super().__init__(*args, **kwargs)
-
-    def get_form_kwargs(self, index):
-        return {**super().get_form_kwargs(index), "rule": self.rule}
-
-    @property
-    def empty_form(self):
-        form = self.form(auto_id=self.auto_id, prefix=self.add_prefix("__prefix__"), empty_permitted=True,
-                         use_required_attribute=False, rule=self.rule)
-        self.add_fields(form, None)
-        return form
-
-    def clean(self):
-        super().clean()
-        if any(self.errors):
-            return
-        totals = {}
-        for f in self.forms:
-            if f.cleaned_data and not f.cleaned_data.get("DELETE"):
-                role = f.cleaned_data["role"]
-                if self.rule and role.rule_id != self.rule.id:
-                    raise ValidationError(f"角色“{role}”不属于业务类型“{self.rule}”")
-                totals[role] = totals.get(role, Decimal(0)) + f.cleaned_data["percent"]
-        bad = [f"{r.name} {t}" for r, t in totals.items() if t != 1]
-        if bad:
-            raise ValidationError("每个角色的贡献人占比合计应等于 1：" + "，".join(bad))
-
-
-AssignmentFormSet = inlineformset_factory(
-    m.Project, m.ProjectAssignment, form=AssignmentForm, formset=BaseAssignmentFormSet, extra=1
-)
-
-
-class SalaryForm(StyledMixin, forms.ModelForm):
-    class Meta:
-        model = m.ProjectSalary
-        fields = ["date", "amount", "note"]
-
-
-SalaryFormSet = inlineformset_factory(m.Project, m.ProjectSalary, form=SalaryForm, extra=1)
+    def clean_percent(self):
+        percent = self.cleaned_data["percent"]
+        if not Decimal(0) < percent <= Decimal(1):
+            raise ValidationError("角色内占比应大于 0 且不超过 1（0.6 表示 60%）")
+        return percent
 
 
 class FixedExpenseForm(StyledMixin, forms.ModelForm):
     class Meta:
         model = m.FixedExpense
         fields = ["date", "category", "amount", "note"]
+
+    def __init__(self, *args, **kwargs):
+        super().__init__(*args, **kwargs)
+        if not self.instance.pk:
+            self.initial.setdefault("date", dt.date.today())
 
     def clean(self):
         data = super().clean()
@@ -201,9 +176,22 @@ class CompanyEntryForm(StyledMixin, forms.ModelForm):
         super().__init__(*args, **kwargs)
         k = m.CompanyEntry.Kind
         self.fields["kind"].choices = [(k.INITIAL, k.INITIAL.label), (k.ADJUST, k.ADJUST.label)]
+        if not self.instance.pk:
+            self.initial.setdefault("date", dt.date.today())
 
 
 class SystemSettingForm(forms.ModelForm):
+    """常规参数：社保公积金、留存比例、查看权限。"""
+
+    class Meta:
+        model = m.SystemSetting
+        fields = ["partner_base", "staff_base", "social_company_rate", "social_personal_rate",
+                  "fund_company_rate", "fund_personal_rate", "retain_ratio", "staff_can_view_all"]
+
+
+class EmailSettingForm(forms.ModelForm):
+    """邮件设置：SMTP 与对账表发送，与常规参数分开保存。"""
+
     smtp_password = forms.CharField(
         label="SMTP 授权码", required=False, widget=forms.PasswordInput(render_value=False),
         help_text="加密保存，不回显；留空表示不修改",
@@ -212,15 +200,14 @@ class SystemSettingForm(forms.ModelForm):
 
     class Meta:
         model = m.SystemSetting
-        fields = ["partner_base", "staff_base", "social_company_rate", "social_personal_rate",
-                  "fund_company_rate", "fund_personal_rate", "retain_ratio", "staff_can_view_all",
-                  "smtp_host", "smtp_port", "smtp_security", "smtp_user", "smtp_from", "statement_cc",
+        fields = ["smtp_host", "smtp_port", "smtp_security", "smtp_user", "smtp_from", "statement_cc",
                   "statement_day"]
 
     def __init__(self, *args, **kwargs):
         super().__init__(*args, **kwargs)
         if self.instance.smtp_password_enc:
             self.fields["smtp_password"].help_text = "已保存（加密，不回显）；留空表示不修改"
+        self.fields["smtp_from"].help_text = f"如 {settings.COMPANY_NAME} {settings.SYSTEM_NAME} <hr@example.com>"
 
     def clean_statement_day(self):
         d = self.cleaned_data["statement_day"]
@@ -237,3 +224,37 @@ class SystemSettingForm(forms.ModelForm):
         if commit:
             obj.save()
         return obj
+
+
+# ---------------------------------------------------------------- 参与角色：发起项目
+
+
+class ProjectInitiateForm(StyledMixin, forms.ModelForm):
+    """参与角色发起项目：只填基本信息和付款计划，到账由管理角色登记。"""
+
+    class Meta:
+        model = m.Project
+        fields = ["code", "name", "rule", "contract_amount", "intermediary_fee", "sign_date"]
+
+
+class StagePlanForm(StyledMixin, forms.ModelForm):
+    class Meta:
+        model = m.PaymentStage
+        fields = ["seq", "name", "planned_amount", "planned_date"]
+
+
+class BaseStagePlanFormSet(forms.BaseInlineFormSet):
+    def clean(self):
+        super().clean()
+        if any(self.errors):
+            return
+        live = [f for f in self.forms if f.cleaned_data and not f.cleaned_data.get("DELETE")]
+        contract = self.instance.contract_amount
+        planned = sum((f.cleaned_data["planned_amount"] for f in live), Decimal(0))
+        if contract is not None and live and planned != contract:
+            raise ValidationError(f"各阶段计划金额合计 {planned} 应等于合同额 {contract}")
+
+
+StagePlanFormSet = inlineformset_factory(
+    m.Project, m.PaymentStage, form=StagePlanForm, formset=BaseStagePlanFormSet, extra=1
+)

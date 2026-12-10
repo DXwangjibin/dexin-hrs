@@ -1,4 +1,5 @@
 <div style="font-family:-apple-system,'PingFang SC','Microsoft YaHei',sans-serif;font-size:14px;color:#222;max-width:720px">
+<p style="color:#888;margin:0 0 8px">{{ company_name }} · {{ system_name }}</p>
 <h2 style="color:#1f5fbf">{{ partner }}，您好：以下是 {{ year }} 年 {{ month }} 月收益对账表</h2>
 <table cellpadding="6" style="border-collapse:collapse;border:1px solid #ddd">
   <tr style="background:#f3f5f8"><th align="left">项目</th><th align="right">本月</th><th align="right">本年累计</th></tr>
@@ -25,4 +26,5 @@
   {% empty %}<tr><td colspan="5">本月无流水</td></tr>{% endfor %}
 </table>
 <p style="color:#888">附件为本月账户流水 Excel。如有疑问请联系 GL。系统地址：{{ site_url }}</p>
+<p style="color:#888;margin-top:4px">{{ company_name }} · {{ system_name }}</p>
 </div>

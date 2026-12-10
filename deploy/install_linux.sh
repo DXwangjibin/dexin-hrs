@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# 德信收益分配系统 Linux 一键安装 / 升级脚本
+# 德新科技 收益分配系统 Linux 一键安装 / 升级脚本
 #
 # 用法（root 执行）：
 #   sudo bash deploy/install_linux.sh            # 首次安装或升级
@@ -86,7 +86,7 @@ fi
 echo "==> 5/6 注册 systemd 服务"
 cat > /etc/systemd/system/dexin-hrs.service <<EOF
 [Unit]
-Description=Dexin HRS 收益分配系统
+Description=德新科技 收益分配系统
 After=network.target
 
 [Service]

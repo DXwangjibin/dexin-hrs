@@ -78,8 +78,8 @@ MIDDLEWARE = [
     "django.middleware.common.CommonMiddleware",
     "django.middleware.csrf.CsrfViewMiddleware",
     "django.contrib.auth.middleware.AuthenticationMiddleware",
-    "core.access.AccessMiddleware",
     "django.contrib.messages.middleware.MessageMiddleware",
+    "core.access.AccessMiddleware",  # 需要 messages，放到 MessageMiddleware 之后
     "django.middleware.clickjacking.XFrameOptionsMiddleware",
 ]
 
@@ -159,8 +159,12 @@ DEFAULT_AUTO_FIELD = "django.db.models.BigAutoField"
 
 # 收益分配参数（社保公积金比例、基数、留存比例）在系统中的“系统参数”维护，见 core.models.SystemSetting
 LOGIN_URL = "login"
-LOGIN_REDIRECT_URL = "home"
+LOGIN_REDIRECT_URL = "my_account"
 LOGOUT_REDIRECT_URL = "login"
+
+# ---- 品牌：公司名与系统名，页面、邮件、后台统一从这里取 ----
+COMPANY_NAME = env("HRS_COMPANY_NAME", "德新科技")
+SYSTEM_NAME = env("HRS_SYSTEM_NAME", "收益分配系统")
 
 # ---- 邮件（每月对账表）----
 EMAIL_HOST = env("HRS_EMAIL_HOST")

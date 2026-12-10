@@ -84,6 +84,7 @@ systemctl start dexin-hrs
 | `HRS_CSRF_TRUSTED_ORIGINS`、`HRS_HTTPS` | 使用 https 域名时填写 |
 | `HRS_DB_PATH` | 数据库文件位置 |
 | `HRS_EMAIL_*` | SMTP 兜底配置，页面“系统参数”未填写时使用 |
+| `HRS_COMPANY_NAME`、`HRS_SYSTEM_NAME` | 页面、邮件、后台显示的公司名与系统名，默认“德新科技”“收益分配系统” |
 
 修改 `.env` 后执行 `systemctl restart dexin-hrs`。
 

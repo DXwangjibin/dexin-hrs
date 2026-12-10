@@ -10,22 +10,25 @@ from . import services as svc
 from .models import AccountEntry, CompanyEntry, FixedExpense, Partner, Project, Rule, SystemSetting
 
 
-def project_post(rule, partner, stages, assigns=None, code="P900", contract="100000", fee="0", extra=None):
+def project_post(rule, stages, code="P900", contract="100000", fee="0", extra=None):
     data = {
+        "action": "save",
         "code": code, "name": "测试项目", "rule": rule.pk, "contract_amount": contract,
         "intermediary_fee": fee, "sign_date": "",
         "stages-TOTAL_FORMS": len(stages), "stages-INITIAL_FORMS": 0,
-        "assign-TOTAL_FORMS": len(assigns or []), "assign-INITIAL_FORMS": 0,
-        "salary-TOTAL_FORMS": 0, "salary-INITIAL_FORMS": 0,
     }
     for i, (seq, planned, received, date) in enumerate(stages):
         data.update({f"stages-{i}-seq": seq, f"stages-{i}-name": "", f"stages-{i}-planned_amount": planned,
                      f"stages-{i}-planned_date": "", f"stages-{i}-received_amount": received,
                      f"stages-{i}-received_date": date})
-    for i, (role, p, pct) in enumerate(assigns or []):
-        data.update({f"assign-{i}-role": role.pk, f"assign-{i}-partner": p.pk, f"assign-{i}-percent": pct})
     data.update(extra or {})
     return data
+
+
+def add_member(client, project, role, partner, percent="1"):
+    return client.post(reverse("project_list"),
+                       {"action": "member_add", "pk": project.pk, "role": role.pk,
+                        "partner": partner.pk, "percent": percent})
 
 
 class ViewTest(TestCase):
@@ -44,102 +47,224 @@ class ViewTest(TestCase):
         self.client.force_login(self.viewer)
         for name in ("home", "project_list", "partner_list", "rule_list", "expense_list", "company_list"):
             self.assertEqual(self.client.get(reverse(name)).status_code, 200, name)
-        self.assertEqual(self.client.get(reverse("project_create")).status_code, 403)
         self.assertEqual(self.client.get(reverse("settings")).status_code, 403)
-        self.assertEqual(self.client.post(reverse("partner_create"), {"name": "x"}).status_code, 403)
+        self.assertEqual(self.client.post(reverse("project_list"), {"action": "save"}).status_code, 403)
+        self.assertEqual(self.client.post(reverse("partner_list"), {"action": "save", "name": "x"}).status_code, 403)
+        self.assertEqual(self.client.post(reverse("expense_list"), {"action": "save"}).status_code, 403)
 
     def test_gl_pages_render(self):
         sample.load()
         self.client.force_login(self.gl)
         prj = Project.objects.get(code="P001")
-        for url in (reverse("project_create"), reverse("project_edit", args=[prj.pk]),
-                    reverse("project_detail", args=[prj.pk]), reverse("rule_edit", args=[self.dev.pk]),
-                    reverse("rule_create"), reverse("partner_create"), reverse("expense_create"),
-                    reverse("company_create"), reverse("settings")):
+        e = FixedExpense.objects.filter(auto=False).first()
+        for url in (reverse("project_list"), reverse("project_list") + "?panel=new",
+                    reverse("project_list") + f"?panel=edit&pk={prj.pk}",
+                    reverse("project_list") + f"?panel=members&pk={prj.pk}",
+                    reverse("project_list") + f"?panel=detail&pk={prj.pk}",
+                    reverse("project_list") + f"?panel=delete&pk={prj.pk}",
+                    reverse("rule_list"), reverse("rule_list") + "?panel=new",
+                    reverse("rule_list") + f"?panel=edit&pk={self.dev.pk}",
+                    reverse("partner_list"), reverse("partner_list") + "?panel=new",
+                    reverse("partner_list") + f"?panel=edit&pk={self.p.pk}",
+                    reverse("expense_list"), reverse("expense_list") + "?panel=new",
+                    reverse("expense_list") + f"?panel=edit&pk={e.pk}",
+                    reverse("company_list"), reverse("company_list") + "?panel=new",
+                    reverse("settings")):
             self.assertEqual(self.client.get(url).status_code, 200, url)
 
-    def test_create_project_posts_contribution(self):
+    def test_create_project_then_add_member_posts_contribution(self):
         self.client.force_login(self.gl)
         sales = self.dev.roles.get(name="销售和回款")
-        data = project_post(self.dev, self.p, [(1, "60000", "60000", "2026-01-10"), (2, "40000", "0", "")],
-                            assigns=[(sales, self.p, "1")], fee="10000")
-        r = self.client.post(reverse("project_create"), data)
+        r = self.client.post(reverse("project_list"), project_post(
+            self.dev, [(1, "60000", "60000", "2026-01-10"), (2, "40000", "0", "")], fee="10000"))
         prj = Project.objects.get(code="P900")
-        self.assertRedirects(r, reverse("project_detail", args=[prj.pk]))
+        self.assertRedirects(r, reverse("project_list"))
+        self.assertEqual(svc.balance(self.p), D("0"))  # 还没有成员，不产生贡献收益
+        add_member(self.client, prj, sales, self.p)
         self.assertEqual(svc.balance(self.p), D("5400.00"))  # 60000×0.9×10%
 
     def test_planned_must_equal_contract(self):
         self.client.force_login(self.gl)
-        r = self.client.post(reverse("project_create"), project_post(self.dev, self.p, [(1, "50000", "0", "")]))
+        r = self.client.post(reverse("project_list"), project_post(self.dev, [(1, "50000", "0", "")]))
         self.assertContains(r, "应等于合同额")
         self.assertFalse(Project.objects.exists())
 
-    def test_assignment_percent_must_sum_to_one(self):
+    def test_member_percent_cannot_exceed_one(self):
+        self.client.force_login(self.gl)
+        other = Partner.objects.create(name="乙", identity="GP", share_ratio=D("0"))
+        rd = self.dev.roles.get(name="研发测试和实施")
+        self.client.post(reverse("project_list"), project_post(self.dev, [(1, "100000", "0", "")]))
+        prj = Project.objects.get(code="P900")
+        add_member(self.client, prj, rd, self.p, "0.6")
+        r = add_member(self.client, prj, rd, other, "0.6")
+        self.assertContains(r, "不得超过 1")
+        self.assertEqual(prj.assignments.count(), 1)
+
+    def test_members_add_and_remove(self):
         self.client.force_login(self.gl)
         sales = self.dev.roles.get(name="销售和回款")
-        data = project_post(self.dev, self.p, [(1, "100000", "0", "")], assigns=[(sales, self.p, "0.5")])
-        self.assertContains(self.client.post(reverse("project_create"), data), "占比合计应等于 1")
+        self.client.post(reverse("project_list"), project_post(self.dev, [(1, "100000", "100000", "2026-01-10")]))
+        prj = Project.objects.get(code="P900")
+        r = add_member(self.client, prj, sales, self.p)
+        self.assertContains(r, "已添加成员")
+        self.assertEqual(svc.balance(self.p), D("10000.00"))
+        member = prj.assignments.get()
+        r = self.client.post(reverse("project_list"),
+                             {"action": "member_remove", "pk": prj.pk, "assignment": member.pk})
+        self.assertContains(r, "已移除成员")
+        self.assertFalse(prj.assignments.exists())
+        self.assertEqual(svc.balance(self.p), D("0"))
+
+    def test_members_locked_after_settlement(self):
+        self.client.force_login(self.gl)
+        sales = self.dev.roles.get(name="销售和回款")
+        self.client.post(reverse("project_list"), project_post(self.dev, [(1, "100000", "100000", "2026-01-10")]))
+        prj = Project.objects.get(code="P900")
+        svc.settle_quarter(2026, 1)
+        r = add_member(self.client, prj, sales, self.p)
+        self.assertContains(r, "已结算")
+        self.assertFalse(prj.assignments.exists())
 
     def test_settled_quarter_locks_stage_and_expense(self):
         self.client.force_login(self.gl)
-        sales = self.dev.roles.get(name="销售和回款")
-        self.client.post(reverse("project_create"), project_post(
-            self.dev, self.p, [(1, "100000", "100000", "2026-01-10")], assigns=[(sales, self.p, "1")]))
+        self.client.post(reverse("project_list"), project_post(
+            self.dev, [(1, "100000", "100000", "2026-01-10")]))
         svc.settle_quarter(2026, 1)
         prj = Project.objects.get(code="P900")
         st = prj.stages.get()
-        data = project_post(self.dev, self.p, [(1, "100000", "90000", "2026-01-10")],
-                            assigns=[(sales, self.p, "1")])
-        data.update({"stages-INITIAL_FORMS": 1, "stages-0-id": st.pk,
-                     "assign-INITIAL_FORMS": 1, "assign-0-id": prj.assignments.get().pk})
-        r = self.client.post(reverse("project_edit", args=[prj.pk]), data)
+        data = project_post(self.dev, [(1, "100000", "90000", "2026-01-10")])
+        data.update({"pk": prj.pk, "stages-INITIAL_FORMS": 1, "stages-0-id": st.pk})
+        r = self.client.post(reverse("project_list"), data)
         self.assertContains(r, "已分红结算")
-        r = self.client.post(reverse("expense_create"), {"date": "2026-02-01", "category": "rent", "amount": "1"})
+        r = self.client.post(reverse("expense_list"),
+                             {"action": "save", "date": "2026-02-01", "category": "rent", "amount": "1"})
         self.assertContains(r, "已分红结算")
 
     def test_edit_received_appends_correction(self):
         self.client.force_login(self.gl)
         sales = self.dev.roles.get(name="销售和回款")
-        self.client.post(reverse("project_create"), project_post(
-            self.dev, self.p, [(1, "100000", "100000", "2026-01-10")], assigns=[(sales, self.p, "1")]))
+        self.client.post(reverse("project_list"), project_post(
+            self.dev, [(1, "100000", "100000", "2026-01-10")]))
         prj = Project.objects.get(code="P900")
-        data = project_post(self.dev, self.p, [(1, "100000", "50000", "2026-01-10")],
-                            assigns=[(sales, self.p, "1")])
-        data.update({"stages-INITIAL_FORMS": 1, "stages-0-id": prj.stages.get().pk,
-                     "assign-INITIAL_FORMS": 1, "assign-0-id": prj.assignments.get().pk})
-        self.client.post(reverse("project_edit", args=[prj.pk]), data)
+        add_member(self.client, prj, sales, self.p)
+        data = project_post(self.dev, [(1, "100000", "50000", "2026-01-10")])
+        data.update({"pk": prj.pk, "stages-INITIAL_FORMS": 1, "stages-0-id": prj.stages.get().pk})
+        self.client.post(reverse("project_list"), data)
         self.assertEqual(AccountEntry.objects.filter(partner=self.p).count(), 2)
         self.assertEqual(svc.balance(self.p), D("5000.00"))
+
+    def test_project_list_shows_stages_and_inline_panels(self):
+        sample.load()
+        self.client.force_login(self.gl)
+        prj = Project.objects.get(code="P001")
+        r = self.client.get(reverse("project_list"))
+        self.assertContains(r, "新建项目")
+        for panel in ("new", f"edit&amp;pk={prj.pk}", f"members&amp;pk={prj.pk}",
+                      f"detail&amp;pk={prj.pk}", f"delete&amp;pk={prj.pk}"):
+            self.assertContains(r, f"panel={panel}")
+        self.assertContains(r, "首付款")       # 从表：阶段名称
+        self.assertContains(r, "60,000.00")    # 从表：阶段金额
+        self.assertContains(r, "2026-01-15")   # 从表：到账日期
+
+    def test_readonly_project_list_has_no_edit_panels(self):
+        sample.load()
+        self.client.force_login(self.viewer)
+        prj = Project.objects.get(code="P001")
+        r = self.client.get(reverse("project_list"))
+        self.assertContains(r, "首付款")
+        for panel in ("new", f"edit&amp;pk={prj.pk}", f"members&amp;pk={prj.pk}", f"delete&amp;pk={prj.pk}"):
+            self.assertNotContains(r, f"panel={panel}")
+        self.assertContains(r, f"panel=detail&amp;pk={prj.pk}")
+
+    def test_delete_project_inline(self):
+        self.client.force_login(self.gl)
+        self.client.post(reverse("project_list"), project_post(self.dev, [(1, "100000", "0", "")]))
+        prj = Project.objects.get(code="P900")
+        r = self.client.get(reverse("project_list"), {"panel": "delete", "pk": prj.pk})
+        self.assertContains(r, "确定删除")
+        self.assertTrue(Project.objects.filter(pk=prj.pk).exists())
+        self.client.post(reverse("project_list"), {"action": "delete", "pk": prj.pk})
+        self.assertFalse(Project.objects.filter(pk=prj.pk).exists())
 
     def test_rule_ratio_validation(self):
         self.client.force_login(self.gl)
         roles = list(self.dev.roles.all())
-        data = {"name": self.dev.name, "deduct_intermediary": "on", "shareholder_ratio": "0.5",
-                "roles-TOTAL_FORMS": 2, "roles-INITIAL_FORMS": 2}
+        data = {"action": "save", "pk": self.dev.pk, "name": self.dev.name, "deduct_intermediary": "on",
+                "shareholder_ratio": "0.5", "roles-TOTAL_FORMS": 2, "roles-INITIAL_FORMS": 2}
         for i, r in enumerate(roles):
             data.update({f"roles-{i}-id": r.pk, f"roles-{i}-name": r.name, f"roles-{i}-ratio": "0.3"})
-        self.assertContains(self.client.post(reverse("rule_edit", args=[self.dev.pk]), data), "应等于 1")
+        self.assertContains(self.client.post(reverse("rule_list"), data), "应等于 1")
 
     def test_company_entry_and_settings(self):
         self.client.force_login(self.gl)
-        self.client.post(reverse("company_create"), {"date": "2026-01-01", "kind": "initial", "amount": "10000"})
+        self.client.post(reverse("company_list"), {"date": "2026-01-01", "kind": "initial", "amount": "10000"})
         self.assertEqual(svc.company_balance(), D("10000"))
-        r = self.client.post(reverse("company_create"), {"date": "2026-01-01", "kind": "loss", "amount": "1"})
+        r = self.client.post(reverse("company_list"), {"date": "2026-01-01", "kind": "loss", "amount": "1"})
         self.assertEqual(r.status_code, 200)  # 不能手工录入“承担亏损”
         self.assertEqual(CompanyEntry.objects.count(), 1)
-        data = {"partner_base": "7000", "staff_base": "5000", "social_company_rate": "0.26",
+        data = {"action": "general", "partner_base": "7000", "staff_base": "5000", "social_company_rate": "0.26",
                 "social_personal_rate": "0.08", "fund_company_rate": "0.1", "fund_personal_rate": "0.1",
-                "retain_ratio": "0", "smtp_security": "ssl", "statement_day": "5"}
+                "retain_ratio": "0"}
         self.client.post(reverse("settings"), data)
         self.assertEqual(SystemSetting.get().social_self_rate, D("0.34"))
 
     def test_staff_cannot_hold_shares(self):
         self.client.force_login(self.gl)
-        r = self.client.post(reverse("partner_create"), {"name": "员工", "identity": "STAFF", "share_ratio": "0.1",
-                                                         "insured": "on", "active": "on"})
+        r = self.client.post(reverse("partner_list"), {"action": "save", "name": "员工", "identity": "STAFF",
+                                                       "share_ratio": "0.1", "insured": "on", "active": "on"})
         self.assertContains(r, "非合伙人不能持股")
 
     def test_auto_expense_not_editable(self):
         self.client.force_login(self.gl)
         e = FixedExpense.objects.create(date=dt.date(2026, 1, 1), category="social", amount=1, auto=True)
-        self.assertEqual(self.client.get(reverse("expense_edit", args=[e.pk])).status_code, 404)
+        r = self.client.get(reverse("expense_list"), {"panel": "edit", "pk": e.pk})
+        self.assertNotContains(r, "编辑固定费用")
+        r = self.client.post(reverse("expense_list"),
+                             {"action": "save", "pk": e.pk, "date": "2026-01-01", "category": "social", "amount": "2"})
+        self.assertRedirects(r, reverse("expense_list"))
+        e.refresh_from_db()
+        self.assertEqual(e.amount, D("1"))
+
+    def test_expense_list_shows_lock_reason(self):
+        self.client.force_login(self.gl)
+        FixedExpense.objects.create(date=dt.date(2026, 1, 1), category="rent", amount=1)
+        FixedExpense.objects.create(date=dt.date(2026, 1, 1), category="social", amount=1, auto=True)
+        r = self.client.get(reverse("expense_list"))
+        self.assertContains(r, "系统生成")
+
+    def test_readonly_list_has_no_edit_links(self):
+        self.client.force_login(self.viewer)
+        r = self.client.get(reverse("partner_list"))
+        self.assertNotContains(r, f"panel=edit&amp;pk={self.p.pk}")
+        self.assertContains(r, "只读")
+
+    def test_403_page_explains(self):
+        self.client.force_login(self.viewer)
+        r = self.client.get(reverse("settings"))
+        self.assertEqual(r.status_code, 403)
+        self.assertContains(r, "只读", status_code=403)
+
+    def test_reverse_ledger_entry(self):
+        self.client.force_login(self.gl)
+        e = AccountEntry.objects.create(partner=self.p, date=dt.date(2026, 1, 1),
+                                        kind=AccountEntry.Kind.ADJUST, amount=D("100"), note="误录")
+        self.client.post(reverse("account_list"),
+                         {"person": self.p.pk, "action": "reverse", "entry": e.pk})
+        self.assertEqual(AccountEntry.objects.filter(partner=self.p).count(), 2)
+        self.assertEqual(svc.balance(self.p), D("0"))
+
+    def test_settlement_preview_has_confirm(self):
+        sample.load()  # 2026Q1、Q2 已结算，Q3 未结算
+        self.client.force_login(self.gl)
+        r = self.client.get(reverse("settlements"), {"year": 2026, "quarter": 3, "preview": 1})
+        self.assertContains(r, "确认结算")
+        self.assertContains(r, "confirm(")
+
+    def test_rule_delete_blocked_when_used(self):
+        self.client.force_login(self.gl)
+        Project.objects.create(code="P1", name="用到的项目", rule=self.dev, contract_amount=D("1"))
+        self.client.post(reverse("rule_list"), {"action": "delete", "pk": self.dev.pk})
+        self.assertTrue(Rule.objects.filter(pk=self.dev.pk).exists())
+        tmp = Rule.objects.create(name="临时类型", shareholder_ratio=D("1"))
+        self.client.post(reverse("rule_list"), {"action": "delete", "pk": tmp.pk})
+        self.assertFalse(Rule.objects.filter(pk=tmp.pk).exists())

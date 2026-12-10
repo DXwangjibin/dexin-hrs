@@ -1,0 +1,53 @@
+{% extends "core/base.html" %}
+{% load ui %}
+{% block content %}
+{% include "core/_hint.html" with text="项目账户按项目记钱：进账是阶段实际到账，支出是分配出去的股东池、贡献人分配和项目人员工资。期末余额是尚未分配出去的金额。" %}
+{% include "core/_period.html" %}
+{% include "core/_account_tabs.html" %}
+{% if tab != 'detail' %}
+<div class="card">
+  <div class="table-responsive"><table class="table table-vcenter card-table">
+    <thead>
+      <tr><th rowspan="2">项目</th><th class="num" rowspan="2">期初余额</th>
+          <th class="num text-center" colspan="1">当期进账</th>
+          <th class="num text-center" colspan="3">当期支出</th>
+          <th class="num" rowspan="2">期末余额</th></tr>
+      <tr><th class="num">到账金额</th><th class="num">股东池</th><th class="num">贡献人分配</th><th class="num">人员工资</th></tr>
+    </thead>
+    <tbody>
+    {% for r in summary %}
+    <tr>
+      <td><b>{{ r.project.code }}</b> {{ r.project.name }}
+        <span class="badge bg-secondary-lt ms-1">{{ r.project.get_status_display }}</span></td>
+      <td class="num">{{ r.opening|money }}</td>
+      <td class="num">{{ r.in_amt|money }}</td>
+      <td class="num">{{ r.out_pool|money }}</td><td class="num">{{ r.out_contrib|money }}</td><td class="num">{{ r.out_salary|money }}</td>
+      <td class="num"><b>{{ r.closing|money }}</b></td>
+    </tr>
+    {% empty %}<tr><td colspan="7" class="empty">暂无项目</td></tr>{% endfor %}
+    </tbody>
+  </table></div>
+  <div class="card-footer text-secondary small">期末余额 = 期初余额 + 当期进账 − 当期支出。股东池含尚未认领角色的金额。</div>
+</div>
+{% else %}
+<div class="card">
+  <div class="card-header"><h3 class="card-title">{{ selected.code }} {{ selected.name }}</h3>
+    <div class="card-subtitle ms-2">按阶段记：进账是实际到账，出账是分配出去的股东池、贡献人分配和人员工资</div></div>
+  <div class="table-responsive"><table class="table table-vcenter card-table">
+    <thead><tr><th>时间</th><th>类型</th><th>备注</th><th class="num">本期入</th><th class="num">本期出</th><th class="num">余额</th></tr></thead>
+    <tbody>
+    <tr class="total-row"><td colspan="5">期初余额（期间之前尚未分配出去的金额）</td><td class="num">{{ opening|money }}</td></tr>
+    {% for r in detail %}{% with s=r.stage %}
+    <tr><td>{{ s.received_date|date:"Y-m-d" }}</td><td>阶段到账与分配</td>
+        <td class="text-secondary">第{{ s.seq }}期 {{ s.name }}：股东池 {{ r.pool|money }}，贡献人 {{ r.contrib|money }}，人员工资 {{ r.salary|money }}{% if r.unallocated %}（其中未认领 {{ r.unallocated|money }} 并入股东池）{% endif %}</td>
+        <td class="num"><span class="amt-pos">+{{ r.in|amount }}</span></td>
+        <td class="num">{{ r.out|amount }}</td>
+        <td class="num">{{ r.balance|money }}</td></tr>
+    {% endwith %}{% empty %}<tr><td colspan="6" class="empty">期间内没有到账阶段</td></tr>{% endfor %}
+    <tr class="total-row"><td colspan="3">本期合计 / 期末余额</td><td class="num">{{ in_total|money }}</td><td class="num">{{ out_total|money }}</td><td class="num">{{ closing|money }}</td></tr>
+    </tbody>
+  </table></div>
+  <div class="card-footer text-secondary small">余额 = 上一行余额 + 本期入 − 本期出；分配完成后余额通常为 0。</div>
+</div>
+{% endif %}
+{% endblock %}

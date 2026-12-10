@@ -26,6 +26,7 @@ from .models import (
     Partner,
     PaymentStage,
     Project,
+    ProjectAssignment,
     ProjectSalary,
     SystemSetting,
 )
@@ -75,6 +76,7 @@ class StageBreakdown:
     base: Decimal
     shareholder_pool: Decimal
     roles: list[RoleShare]
+    unallocated: Decimal = ZERO  # 无人认领的角色金额，已并入 shareholder_pool
 
 
 def _role_gross(project: Project, received: Decimal, ratio: Decimal) -> Decimal:
@@ -98,7 +100,8 @@ def stage_breakdown(stage: PaymentStage) -> StageBreakdown:
     ] if stage.received_date else []
 
     roles = []
-    assignments = list(project.assignments.select_related("partner", "role"))
+    assignments = list(project.assignments.filter(status=ProjectAssignment.Status.CONFIRMED)
+                       .select_related("partner", "role"))
     for role in rule.roles.all().order_by("id"):
         gross = _role_gross(project, received, role.ratio)
         deduct = ZERO
@@ -112,7 +115,9 @@ def stage_breakdown(stage: PaymentStage) -> StageBreakdown:
         net = gross - deduct
         weights = [(a.partner, a.percent) for a in assignments if a.role_id == role.id]
         roles.append(RoleShare(role, gross, deduct, net, split(net, weights)))
-    return StageBreakdown(stage, base, pool, roles)
+    # 还没人认领（或申请未确认）的角色金额不流失，并入股东池，季度结算时一起分红
+    unallocated = sum((rs.net for rs in roles if not rs.partners), ZERO)
+    return StageBreakdown(stage, base, pool + unallocated, roles, unallocated)
 
 
 @transaction.atomic
@@ -314,11 +319,16 @@ def project_report(project: Project) -> dict:
     div_partners = _dividend_partners()
     expected = defaultdict(lambda: {"expected_contribution": ZERO, "expected_dividend": ZERO})
     base = project.base_amount
+    expected_pool = q2(base * project.rule.shareholder_ratio)
     for role in project.rule.roles.all():
-        weights = [(a.partner, a.percent) for a in project.assignments.filter(role=role).select_related("partner")]
-        for p, amt in split(q2(base * role.ratio), weights):
+        weights = [(a.partner, a.percent) for a in project.assignments.filter(
+            role=role, status=ProjectAssignment.Status.CONFIRMED).select_related("partner")]
+        parts = split(q2(base * role.ratio), weights)
+        for p, amt in parts:
             expected[p.id]["expected_contribution"] += amt
-    for p, amt in split(q2(base * project.rule.shareholder_ratio), [(p, p.share_ratio) for p in div_partners]):
+        if not parts:  # 无人认领的角色金额并入股东池
+            expected_pool += q2(base * role.ratio)
+    for p, amt in split(expected_pool, [(p, p.share_ratio) for p in div_partners]):
         expected[p.id]["expected_dividend"] += amt
     rows = []
     totals = defaultdict(lambda: {"contribution": ZERO, "dividend_est": ZERO})
@@ -393,17 +403,56 @@ def preview_quarter(year: int, quarter: int) -> dict:
 
 
 def projects_summary() -> dict:
-    """项目维度汇总：每个项目 × 每人（贡献收益、分红收益参考）。"""
+    """项目维度汇总：每个项目 × 每人（贡献收益、分红收益参考）。
+
+    每个项目行还带 stages（分阶段明细）：每阶段同样按人给出贡献收益、分红收益参考和合计，
+    供报表切换「项目整体 / 分阶段」视图；未到账阶段金额为 0。
+    """
     people = list(Partner.objects.filter(active=True).order_by("id"))
     rows = []
     for project in Project.objects.select_related("rule").order_by("code"):
         rep = project_report(project)
         received = sum((s["stage"].received_amount for s in rep["stages"] if s["stage"].received_date), ZERO)
         cells = {r["partner"].id: r for r in rep["partners"]}
+        stage_rows = []
+        for s in rep["stages"]:
+            stage_cells = [
+                {"contribution": s["contribution"].get(p.id, ZERO),
+                 "dividend_est": s["dividend_est"].get(p.id, ZERO),
+                 "total": s["contribution"].get(p.id, ZERO) + s["dividend_est"].get(p.id, ZERO)}
+                for p in people
+            ]
+            stage_rows.append({
+                "stage": s["stage"], "breakdown": s["breakdown"], "cells": stage_cells,
+                "contribution": sum((c["contribution"] for c in stage_cells), ZERO),
+                "dividend_est": sum((c["dividend_est"] for c in stage_cells), ZERO),
+            })
         rows.append({"project": project, "received": received, "cells": [cells[p.id] for p in people],
                      "contribution": sum((c["contribution"] for c in cells.values()), ZERO),
-                     "dividend_est": sum((c["dividend_est"] for c in cells.values()), ZERO)})
+                     "dividend_est": sum((c["dividend_est"] for c in cells.values()), ZERO),
+                     "planned_total": sum((s["stage"].planned_amount for s in stage_rows), ZERO),
+                     "base_total": sum((s["breakdown"].base for s in stage_rows), ZERO),
+                     "pool_total": sum((s["breakdown"].shareholder_pool for s in stage_rows), ZERO),
+                     "stages": stage_rows})
     return {"people": people, "rows": rows}
+
+
+def people_summary() -> dict:
+    """人员维度汇总：项目收益报表的转置——每人一行的各项目贡献收益、分红收益参考和合计。
+
+    与 projects_summary 是同一组数据，只是把「行=项目、列=人」翻成「行=人、列=项目」；
+    不分阶段（列已经按项目展开，再拆阶段会列太多）。
+    """
+    data = projects_summary()
+    people, projects = data["people"], [r["project"] for r in data["rows"]]
+    rows = []
+    for i, p in enumerate(people):
+        cells = [r["cells"][i] for r in data["rows"]]
+        contribution = sum((c["contribution"] for c in cells), ZERO)
+        dividend_est = sum((c["dividend_est"] for c in cells), ZERO)
+        rows.append({"partner": p, "cells": cells, "contribution": contribution,
+                     "dividend_est": dividend_est, "total": contribution + dividend_est})
+    return {"projects": projects, "rows": rows}
 
 
 def partners_summary(start: dt.date, end: dt.date) -> dict:

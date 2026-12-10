@@ -1,0 +1,8 @@
+<script>
+function addRow(prefix) {
+  const total = document.getElementById(`id_${prefix}-TOTAL_FORMS`);
+  const html = document.getElementById(`tpl-${prefix}`).innerHTML.replace(/__prefix__/g, total.value);
+  document.querySelector(`table[data-prefix="${prefix}"] tbody`).insertAdjacentHTML('beforeend', html);
+  total.value = +total.value + 1;
+}
+</script>

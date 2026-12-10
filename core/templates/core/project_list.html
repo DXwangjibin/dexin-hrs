@@ -1,0 +1,198 @@
+{% extends "core/base.html" %}
+{% load ui %}
+{% block actions %}
+  {% if is_gl and not panel %}<a class="btn btn-primary" href="?panel=new">{% icon 'plus' 18 %}新建项目</a>{% endif %}
+{% endblock %}
+{% block content %}
+{% if panel == 'new' or panel == 'edit' %}
+<div class="card mb-3"><div class="card-status-top bg-primary"></div>
+  <div class="card-header"><h3 class="card-title">{% if object %}编辑项目：{{ object.code }} {{ object.name }}{% else %}新建项目{% endif %}</h3>
+    <div class="card-actions"><a class="btn btn-sm" href="{{ request.path }}">关闭</a></div></div>
+  <form method="post">{% csrf_token %}
+    <input type="hidden" name="action" value="save">
+    {% if object %}<input type="hidden" name="pk" value="{{ object.pk }}">{% endif %}
+    <div class="card-body">
+      {% if hint %}{% include "core/_hint.html" with text=hint %}{% endif %}
+      {% include "core/_fields.html" %}
+    </div>
+    {% for label, fs in formsets %}{% include "core/_formset.html" with label=label fs=fs %}{% endfor %}
+    <div class="card-body d-flex gap-2 border-top">
+      <button class="btn btn-primary">{% icon 'check' 18 %}保存</button>
+      <a class="btn" href="{{ request.path }}">取消</a>
+    </div>
+  </form>
+</div>
+{% elif panel == 'members' and object %}
+<div class="card mb-3"><div class="card-status-top bg-primary"></div>
+  <div class="card-header"><h3 class="card-title">项目成员：{{ object.code }} {{ object.name }}</h3>
+    <div class="card-actions"><a class="btn btn-sm" href="{{ request.path }}">关闭</a></div></div>
+  <div class="card-body">
+    {% if hint %}{% include "core/_hint.html" with text=hint %}{% endif %}
+    <div class="table-responsive">
+    <table class="table table-vcenter card-table">
+      <thead><tr><th>角色</th><th>人员</th><th class="num">角色内占比</th><th class="w-1 text-end">操作</th></tr></thead>
+      <tbody>
+      {% for a in members %}
+      <tr>
+        <td>{{ a.role.name }}</td>
+        <td>{{ a.partner }}</td>
+        <td class="num">{{ a.percent|pct }}</td>
+        <td class="text-end">
+          <form method="post" class="d-inline">{% csrf_token %}
+            <input type="hidden" name="action" value="member_remove"><input type="hidden" name="pk" value="{{ object.pk }}">
+            <input type="hidden" name="assignment" value="{{ a.pk }}">
+            <button class="btn btn-sm btn-outline-danger">{% icon 'trash' 16 %}移除</button>
+          </form>
+        </td>
+      </tr>
+      {% empty %}<tr><td colspan="4" class="empty">暂无成员</td></tr>{% endfor %}
+      </tbody>
+    </table>
+    </div>
+  </div>
+  <form method="post" class="card-body border-top">{% csrf_token %}
+    <input type="hidden" name="action" value="member_add"><input type="hidden" name="pk" value="{{ object.pk }}">
+    <h3 class="card-title mb-3">添加成员</h3>
+    <div class="row g-3 align-items-end">
+      <div class="col-12 col-md-4">
+        <label class="form-label required" for="{{ member_form.role.id_for_label }}">{{ member_form.role.label }}</label>{{ member_form.role|bs }}
+        {% if member_form.role.errors %}<div class="invalid-feedback d-block">{% for e in member_form.role.errors %}{{ e }} {% endfor %}</div>{% endif %}
+      </div>
+      <div class="col-12 col-md-4">
+        <label class="form-label required" for="{{ member_form.partner.id_for_label }}">{{ member_form.partner.label }}</label>{{ member_form.partner|bs }}
+        {% if member_form.partner.errors %}<div class="invalid-feedback d-block">{% for e in member_form.partner.errors %}{{ e }} {% endfor %}</div>{% endif %}
+      </div>
+      <div class="col-12 col-md-2">
+        <label class="form-label required" for="{{ member_form.percent.id_for_label }}">{{ member_form.percent.label }}</label>{{ member_form.percent|bs }}
+        {% if member_form.percent.help_text %}<small class="form-hint">{{ member_form.percent.help_text }}</small>{% endif %}
+        {% if member_form.percent.errors %}<div class="invalid-feedback d-block">{% for e in member_form.percent.errors %}{{ e }} {% endfor %}</div>{% endif %}
+      </div>
+      <div class="col-12 col-md-2"><button class="btn btn-primary w-100">{% icon 'plus' 18 %}添加</button></div>
+    </div>
+    <div class="table-responsive mt-3">
+    <table class="table table-sm card-table mb-0">
+      <thead><tr><th>角色</th><th class="num">角色比例</th><th class="num">已分配</th><th class="num">剩余可分配</th></tr></thead>
+      <tbody>
+      {% for r in roles %}
+      <tr><td>{{ r.role.name }}</td><td class="num">{{ r.role.ratio|pct }}</td><td class="num">{{ r.used|pct }}</td><td class="num">{{ r.left|pct }}</td></tr>
+      {% empty %}<tr><td colspan="4" class="empty">该业务类型还没有角色</td></tr>{% endfor %}
+      </tbody>
+    </table>
+    </div>
+  </form>
+</div>
+{% elif panel == 'detail' and object %}
+<div class="card mb-3"><div class="card-status-top bg-primary"></div>
+  <div class="card-header"><h3 class="card-title">项目详情：{{ object.code }} {{ object.name }}</h3>
+    <div class="card-subtitle ms-2">{{ object.rule }} · <span class="badge bg-secondary-lt">{{ object.get_status_display }}</span>{% if object.initiator %} · 发起人 {{ object.initiator }}{% endif %}</div>
+    <div class="card-actions"><a class="btn btn-sm" href="{{ request.path }}">关闭</a></div></div>
+  <div class="card-body">{% include "core/_project_detail.html" %}</div>
+</div>
+{% elif panel == 'delete' and object %}
+<div class="card mb-3" style="max-width:560px"><div class="card-status-top bg-danger"></div>
+  <form method="post" class="card-body">{% csrf_token %}
+    <input type="hidden" name="action" value="delete"><input type="hidden" name="pk" value="{{ object.pk }}">
+    <div class="d-flex gap-3"><span class="text-danger">{% icon 'alert-circle' 32 %}</span>
+      <div><h3 class="mb-1">确定删除“{{ object }}”吗？</h3><p class="text-secondary mb-0">此操作不能撤销；已有过账记录的项目不能删除。</p></div></div>
+    <div class="btn-list justify-content-end mt-3">
+      <a class="btn" href="{{ request.path }}">取消</a>
+      <button class="btn btn-danger">{% icon 'trash' 18 %}删除</button>
+    </div>
+  </form>
+</div>
+{% endif %}
+
+<div class="card">
+  <div class="card-header d-flex flex-wrap gap-2 align-items-center">
+    <form method="get" class="d-flex flex-wrap gap-2 ms-auto filter-bar">
+      <div class="input-icon"><span class="input-icon-addon">{% icon 'search' 18 %}</span>
+        <input name="q" class="form-control" value="{{ q }}" placeholder="项目编号或名称"></div>
+      <button class="btn">{% icon 'search' 18 %}查询</button>
+      {% if request.GET %}<a class="btn btn-link" href="{{ request.path }}">重置</a>{% endif %}
+    </form>
+  </div>
+  <div class="table-responsive">
+  <table class="table table-vcenter card-table">
+    <thead><tr>
+      <th>项目编号</th><th>项目名称</th><th>业务类型</th><th>状态</th>
+      <th class="num">合同额</th><th class="num">居间费</th><th class="num">已到账</th><th>签订日期</th>
+      <th class="w-1 text-end col-actions">操作</th>
+    </tr></thead>
+    <tbody>
+    {% for r in rows %}{% with p=r.project %}
+      <tr>
+        <td><b>{{ p.code }}</b></td>
+        <td>{{ p.name }}</td>
+        <td>{{ p.rule }}</td>
+        <td><span class="badge bg-secondary-lt">{{ p.get_status_display }}</span></td>
+        <td class="num"><a class="amount-link" href="#" data-bs-toggle="modal" data-bs-target="#stages-{{ p.pk }}" title="点击查看付款阶段与回款情况">{{ p.contract_amount|money }}</a></td>
+        <td class="num">{{ p.intermediary_fee|money }}</td>
+        <td class="num">{{ r.received|money }}</td>
+        <td>{{ p.sign_date|date:"Y-m-d"|default:"-" }}</td>
+        <td class="text-end text-nowrap col-actions">
+          <a class="btn btn-sm" href="?panel=detail&amp;pk={{ p.pk }}">详情</a>
+          {% if is_gl %}
+          <a class="btn btn-sm" href="?panel=edit&amp;pk={{ p.pk }}">{% icon 'edit' 16 %}编辑</a>
+          <a class="btn btn-sm" href="?panel=members&amp;pk={{ p.pk }}">{% icon 'users' 16 %}成员</a>
+          <a class="btn btn-sm btn-outline-danger" href="?panel=delete&amp;pk={{ p.pk }}">{% icon 'trash' 16 %}删除</a>
+          {% endif %}
+        </td>
+      </tr>
+    {% endwith %}{% empty %}
+      <tr><td colspan="9" class="empty">暂无数据</td></tr>
+    {% endfor %}
+    </tbody>
+  </table>
+  </div>
+</div>
+
+{% for r in rows %}{% with p=r.project %}
+<div class="modal modal-blur fade" id="stages-{{ p.pk }}" tabindex="-1" aria-hidden="true">
+  <div class="modal-dialog modal-lg modal-dialog-centered" role="document">
+    <div class="card">
+      <div class="modal-header">
+        <h5 class="modal-title">{{ p.code }} {{ p.name }}</h5>
+        <div class="text-secondary small ms-2">{{ p.rule }}</div>
+        <button type="button" class="btn-close" data-bs-dismiss="modal" aria-label="关闭"></button>
+      </div>
+      <div class="modal-body">
+        <div class="row row-cards mb-3">
+          <div class="col-6 col-lg-3"><div class="card card-sm kpi"><div class="card-body">
+            <div class="subheader">合同额</div><div class="h2 mb-0">{{ p.contract_amount|money }}</div>
+            <div class="text-secondary small">签订 {{ p.sign_date|date:"Y-m-d"|default:"-" }}</div></div></div></div>
+          <div class="col-6 col-lg-3"><div class="card card-sm kpi"><div class="card-body">
+            <div class="subheader">已到账</div><div class="h2 mb-0 text-success">{{ r.received|money }}</div>
+            <div class="text-secondary small">共 {{ r.stages|length }} 个付款阶段</div></div></div></div>
+          <div class="col-6 col-lg-3"><div class="card card-sm kpi"><div class="card-body">
+            <div class="subheader">待回款</div><div class="h2 mb-0 text-warning">{{ p.contract_amount|sub:r.received|money }}</div>
+            <div class="text-secondary small">居间费 {{ p.intermediary_fee|money }}</div></div></div></div>
+          <div class="col-6 col-lg-3"><div class="card card-sm kpi"><div class="card-body">
+            <div class="subheader">回款率</div><div class="h2 mb-0">{{ r.received|ratio:p.contract_amount }}%</div>
+            <div class="progress progress-sm mt-2"><div class="progress-bar bg-success" style="width:{{ r.received|ratio:p.contract_amount }}%"></div></div></div></div></div>
+        </div>
+        <div class="table-responsive">
+        <table class="table table-vcenter card-table">
+          <thead><tr><th>阶段</th><th class="num">计划金额</th><th>计划日期</th><th class="num">到账金额</th><th>到账日期</th></tr></thead>
+          <tbody>
+          {% for s in r.stages %}
+          <tr>
+            <td class="text-nowrap">第 {{ s.seq }} 期{% if s.name %} {{ s.name }}{% endif %}</td>
+            <td class="num">{{ s.planned_amount|money }}</td>
+            <td class="text-nowrap">{{ s.planned_date|date:"Y-m-d"|default:"-" }}</td>
+            <td class="num">{{ s.received_amount|money }}</td>
+            <td class="text-nowrap">{% if s.received_date %}<span class="badge bg-green-lt">{{ s.received_date|date:"Y-m-d" }}</span>{% else %}<span class="badge bg-secondary-lt">未到账</span>{% endif %}</td>
+          </tr>
+          {% empty %}<tr><td colspan="5" class="empty">暂无付款阶段</td></tr>{% endfor %}
+          </tbody>
+        </table>
+        </div>
+      </div>
+      <div class="modal-footer">
+        <button type="button" class="btn" data-bs-dismiss="modal">关闭</button>
+      </div>
+    </div>
+  </div>
+</div>
+{% endwith %}{% endfor %}
+{% endblock %}
+{% block scripts %}{% if panel == 'new' or panel == 'edit' %}{% include "core/_formset_js.html" %}{% endif %}{% endblock %}

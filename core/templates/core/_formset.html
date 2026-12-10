@@ -1,0 +1,23 @@
+{% load ui %}
+<div class="card mb-3">
+  <div class="card-header"><h3 class="card-title">{{ label }}</h3>
+    <div class="card-actions"><button type="button" class="btn btn-sm" onclick="addRow('{{ fs.prefix }}')">{% icon 'plus' 16 %}添加一行</button></div>
+  </div>
+  {{ fs.management_form }}
+  {% if fs.non_form_errors %}<div class="alert alert-danger m-3 mb-0">{% for e in fs.non_form_errors %}<div>{{ e }}</div>{% endfor %}</div>{% endif %}
+  <div class="table-responsive">
+  <table class="table card-table table-edit mb-0" data-prefix="{{ fs.prefix }}">
+    <thead><tr>{% for field in fs.empty_form.visible_fields %}<th>{{ field.label }}</th>{% endfor %}</tr></thead>
+    <tbody>
+    {% for row in fs %}
+    <tr>
+      {% for field in row.visible_fields %}<td>{{ field|bs:"form-control-sm" }}{% if field.errors %}<div class="invalid-feedback d-block">{% for e in field.errors %}{{ e }} {% endfor %}</div>{% endif %}</td>{% endfor %}
+      {% for h in row.hidden_fields %}{{ h }}{% endfor %}
+    </tr>
+    {% if row.non_field_errors %}<tr><td colspan="99"><div class="text-danger small">{% for e in row.non_field_errors %}{{ e }} {% endfor %}</div></td></tr>{% endif %}
+    {% endfor %}
+    </tbody>
+  </table>
+  </div>
+  <template id="tpl-{{ fs.prefix }}"><tr>{% for field in fs.empty_form.visible_fields %}<td>{{ field|bs:"form-control-sm" }}</td>{% endfor %}{% for h in fs.empty_form.hidden_fields %}{{ h }}{% endfor %}</tr></template>
+</div>

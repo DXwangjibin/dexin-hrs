@@ -6,6 +6,7 @@ from decimal import Decimal
 
 from django.core.validators import MinValueValidator
 from django.db import models
+from django.utils import timezone
 
 MONEY = dict(max_digits=14, decimal_places=2)
 RATIO = dict(max_digits=7, decimal_places=4)
@@ -35,7 +36,7 @@ class SystemSetting(models.Model):
     )
     smtp_user = models.CharField("SMTP 账号", max_length=100, blank=True)
     smtp_password_enc = models.TextField("SMTP 授权码（加密）", blank=True, editable=False)
-    smtp_from = models.CharField("发件人", max_length=150, blank=True, help_text="如 德信收益分配 <hr@example.com>")
+    smtp_from = models.CharField("发件人", max_length=150, blank=True, help_text="如 公司名 系统名 <hr@example.com>")
     statement_cc = models.CharField("对账表抄送", max_length=300, blank=True, help_text="多个用逗号分隔")
     statement_day = models.PositiveSmallIntegerField("每月发送日", default=5)
 
@@ -160,12 +161,24 @@ class RuleRole(models.Model):
 
 
 class Project(models.Model):
+    class Status(models.TextChoices):
+        DRAFT = "draft", "草稿"
+        PENDING = "pending", "待审核"
+        ACTIVE = "active", "进行中"
+        DONE = "done", "已完结"
+        ARCHIVED = "archived", "已归档"
+
     code = models.CharField("项目编号", max_length=50, unique=True)
     name = models.CharField("项目名称", max_length=200)
     rule = models.ForeignKey(Rule, on_delete=models.PROTECT, verbose_name="业务类型")
     contract_amount = models.DecimalField("合同额", **MONEY, validators=[MinValueValidator(0)])
     intermediary_fee = models.DecimalField("居间费", **MONEY, default=0, validators=[MinValueValidator(0)])
     sign_date = models.DateField("签订日期", null=True, blank=True)
+    initiator = models.ForeignKey(
+        Partner, null=True, blank=True, on_delete=models.SET_NULL, related_name="initiated_projects",
+        verbose_name="发起人", help_text="在“我的账户”发起项目的人员；历史项目可为空"
+    )
+    status = models.CharField("状态", max_length=10, choices=Status.choices, default=Status.ACTIVE)
 
     class Meta:
         verbose_name = verbose_name_plural = "项目"
@@ -204,14 +217,47 @@ class PaymentStage(models.Model):
 class ProjectAssignment(models.Model):
     """项目分工：某角色由哪些合伙人承担，各占多少。"""
 
+    class Status(models.TextChoices):
+        PENDING = "pending", "申请中"
+        CONFIRMED = "confirmed", "已确认"
+        REJECTED = "rejected", "已拒绝"
+        WITHDRAWN = "withdrawn", "已撤回"
+
+    class Source(models.TextChoices):
+        ASSIGNED = "assigned", "管理员指派"
+        CLAIM = "claim", "本人申请"
+
     project = models.ForeignKey(Project, on_delete=models.CASCADE, related_name="assignments", verbose_name="项目")
     role = models.ForeignKey(RuleRole, on_delete=models.PROTECT, verbose_name="角色")
     partner = models.ForeignKey(Partner, on_delete=models.PROTECT, verbose_name="贡献人")
     percent = models.DecimalField("角色内占比", **RATIO, default=Decimal("1"))
+    status = models.CharField("状态", max_length=10, choices=Status.choices, default=Status.CONFIRMED)
+    source = models.CharField("来源", max_length=10, choices=Source.choices, default=Source.ASSIGNED)
+    note = models.CharField("备注", max_length=200, blank=True)
+    created_at = models.DateTimeField("申请时间", default=timezone.now)
+    confirmed_by = models.ForeignKey(
+        "auth.User", null=True, blank=True, on_delete=models.SET_NULL, related_name="confirmed_assignments",
+        verbose_name="确认人"
+    )
 
     class Meta:
         verbose_name = verbose_name_plural = "项目分工"
         unique_together = ("project", "role", "partner")
+
+
+class ProjectProgress(models.Model):
+    """项目进展记录：发起人或管理员按时间线登记。"""
+
+    project = models.ForeignKey(Project, on_delete=models.CASCADE, related_name="progress", verbose_name="项目")
+    date = models.DateField("日期")
+    content = models.CharField("进展", max_length=300)
+    milestone = models.BooleanField("里程碑", default=False)
+    author = models.ForeignKey("auth.User", null=True, blank=True, on_delete=models.SET_NULL, verbose_name="记录人")
+    created_at = models.DateTimeField("记录时间", auto_now_add=True)
+
+    class Meta:
+        verbose_name = verbose_name_plural = "项目进展"
+        ordering = ("-date", "-id")
 
 
 class ProjectSalary(models.Model):

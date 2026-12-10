@@ -3,37 +3,37 @@ from django.urls import path
 from . import views as v
 from . import views_finance as fv
 
+# 一个菜单一个页面；新增/编辑/详情/成员/删除都是页内面板（?panel=…），
+# 下面带 pk 的地址只是表单提交的动作地址，提交后回到原页面。
 urlpatterns = [
-    path("", v.Home.as_view(), name="home"),
-    path("partners/", v.PartnerList.as_view(), name="partner_list"),
-    path("partners/new/", v.PartnerCreate.as_view(), name="partner_create"),
-    path("partners/<int:pk>/", v.PartnerUpdate.as_view(), name="partner_edit"),
-    path("partners/<int:pk>/account/", v.PartnerAccount.as_view(), name="partner_account"),
-    path("me/", v.MyAccount.as_view(), name="my_account"),
-    path("rules/", v.RuleList.as_view(), name="rule_list"),
-    path("rules/new/", v.RuleEdit.as_view(), name="rule_create"),
-    path("rules/<int:pk>/", v.RuleEdit.as_view(), name="rule_edit"),
-    path("projects/", v.ProjectList.as_view(), name="project_list"),
-    path("projects/new/", v.ProjectEdit.as_view(), name="project_create"),
-    path("projects/<int:pk>/", v.ProjectDetail.as_view(), name="project_detail"),
-    path("projects/<int:pk>/edit/", v.ProjectEdit.as_view(), name="project_edit"),
-    path("projects/<int:pk>/delete/", v.ProjectDelete.as_view(), name="project_delete"),
-    path("expenses/", v.ExpenseList.as_view(), name="expense_list"),
-    path("expenses/new/", v.ExpenseCreate.as_view(), name="expense_create"),
-    path("expenses/<int:pk>/", v.ExpenseUpdate.as_view(), name="expense_edit"),
-    path("expenses/<int:pk>/delete/", v.ExpenseDelete.as_view(), name="expense_delete"),
-    path("company/", v.CompanyList.as_view(), name="company_list"),
-    path("company/new/", v.CompanyCreate.as_view(), name="company_create"),
-    path("settings/", v.SettingUpdate.as_view(), name="settings"),
-    path("settings/test-email/", fv.TestEmail.as_view(), name="test_email"),
-    path("statements/", fv.StatementPage.as_view(), name="statements"),
-    path("settlements/", fv.SettlementPage.as_view(), name="settlements"),
-    path("settlements/settle/", fv.SettleAction.as_view(), name="settle"),
-    path("settlements/<int:pk>/reverse/", fv.ReverseAction.as_view(), name="settlement_reverse"),
-    path("accounts/", fv.AccountList.as_view(), name="account_list"),
-    path("accounts/<int:pk>/", fv.AccountDetail.as_view(), name="account_detail"),
+    path("", v.MyAccount.as_view(), name="my_account"),
+    path("dashboard/", v.Home.as_view(), name="home"),
+
+    # 档案
+    path("partners/", v.PartnerPage.as_view(), name="partner_list"),
+    path("projects/", v.ProjectPage.as_view(), name="project_list"),
+    path("expenses/", v.ExpensePage.as_view(), name="expense_list"),
+    path("rules/", v.RulePage.as_view(), name="rule_list"),
+
+    # 账户
+    path("accounts/company/", v.CompanyAccount.as_view(), name="company_list"),
+    path("accounts/projects/", v.ProjectAccounts.as_view(), name="project_accounts"),
+    path("accounts/", fv.AccountPage.as_view(), name="account_list"),
     path("accounts/<int:pk>/export/", fv.LedgerExport.as_view(), name="ledger_export"),
-    path("withdrawals/monthly/", fv.MonthlyWithdraw.as_view(), name="monthly_withdraw"),
+
+    # 结算
+    path("settlement/monthly/", fv.MonthlySettlement.as_view(), name="monthly_settlement"),
+    path("settlements/", fv.SettlementPage.as_view(), name="settlements"),
+
+    # 报表
     path("reports/projects/", fv.ProjectReport.as_view(), name="report_projects"),
     path("reports/partners/", fv.PartnerReport.as_view(), name="report_partners"),
+
+    # 系统
+    path("settings/", v.SettingPage.as_view(), name="settings"),
+
+    # 页内动作（POST），提交后回到发起页面
+    path("assignments/<int:pk>/decide/", v.AssignmentDecision.as_view(), name="assignment_decide"),
+    path("projects/<int:pk>/progress/", v.ProjectProgressCreate.as_view(), name="project_progress"),
+    path("projects/<int:pk>/approve/", v.ProjectApproveView.as_view(), name="project_approve"),
 ]

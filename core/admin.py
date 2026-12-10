@@ -1,6 +1,11 @@
+from django.conf import settings
 from django.contrib import admin
 
 from . import models as m
+
+admin.site.site_header = f"{settings.COMPANY_NAME} · {settings.SYSTEM_NAME}"
+admin.site.site_title = settings.SYSTEM_NAME
+admin.site.index_title = "数据管理"
 
 
 @admin.register(m.Partner)
@@ -74,3 +79,9 @@ class SystemSettingAdmin(admin.ModelAdmin):
 
     def has_delete_permission(self, request, obj=None):
         return False
+
+    def get_form(self, request, obj=None, **kwargs):
+        form = super().get_form(request, obj, **kwargs)
+        if "smtp_from" in form.base_fields:
+            form.base_fields["smtp_from"].help_text = f"如 {settings.COMPANY_NAME} {settings.SYSTEM_NAME} <hr@example.com>"
+        return form

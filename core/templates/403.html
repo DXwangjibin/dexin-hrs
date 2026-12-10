@@ -1,0 +1,13 @@
+{% extends "core/base.html" %}
+{% load ui %}
+{% block page_title %}没有操作权限{% endblock %}
+{% block content %}
+<div class="card" style="max-width:640px"><div class="card-status-top bg-warning"></div>
+  <div class="card-body">
+    <div class="d-flex gap-3"><span class="text-warning">{% icon 'alert-circle' 32 %}</span>
+      <div><h3 class="mb-1">这个页面需要编辑权限</h3>
+        <p class="text-secondary mb-0">您的账号是只读的，不能新增或修改数据。需要操作请联系 GL 开通权限。请从左侧菜单选择要查看的页面。</p></div>
+    </div>
+  </div>
+</div>
+{% endblock %}

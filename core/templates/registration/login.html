@@ -5,7 +5,7 @@
   <div class="container container-tight">
     <div class="text-center mb-4 d-flex align-items-center justify-content-center gap-2 text-white">
       {% include "core/partials/logo.svg" with size=48 %}
-      <div class="text-start brand-text"><b style="font-size:1.4rem">德信收益分配</b><small>DEXIN · HRS</small></div>
+      <div class="text-start brand-text"><b style="font-size:1.4rem">{{ system_name }}</b><small>{{ company_name }}</small></div>
     </div>
     <div class="card card-md shadow-lg">
       <div class="card-body">
@@ -21,7 +21,7 @@
         </form>
       </div>
     </div>
-    <div class="text-center text-white-50 small mt-3">合伙企业项目制收益分配系统</div>
+    <div class="text-center text-white-50 small mt-3">{{ company_name }} · 合伙企业项目制收益分配</div>
   </div>
 </div>
 {% endblock %}

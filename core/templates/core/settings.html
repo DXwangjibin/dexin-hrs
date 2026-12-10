@@ -1,0 +1,27 @@
+{% extends "core/base.html" %}
+{% load ui %}
+{% block content %}
+{% if hint %}{% include "core/_hint.html" with text=hint %}{% endif %}
+<form method="post" class="card mb-3">{% csrf_token %}
+  <input type="hidden" name="action" value="general">
+  <div class="card-header"><h3 class="card-title">{% icon 'settings' 18 %}常规参数</h3>
+    <div class="card-subtitle ms-2">社保公积金、留存比例与查看权限</div></div>
+  <div class="card-body">{% include "core/_fields.html" with form=form %}</div>
+  <div class="card-footer"><button class="btn btn-primary">{% icon 'check' 18 %}保存常规参数</button></div>
+</form>
+<form method="post" class="card">{% csrf_token %}
+  <input type="hidden" name="action" value="email">
+  <div class="card-header"><h3 class="card-title">{% icon 'mail' 18 %}邮件设置</h3>
+    <div class="card-subtitle ms-2">SMTP 与对账表发送；SMTP 服务器留空则使用服务器 .env 中的配置</div></div>
+  <div class="card-body">{% include "core/_fields.html" with form=email_form %}</div>
+  <div class="card-footer"><button class="btn btn-primary">{% icon 'check' 18 %}保存邮件设置</button></div>
+</form>
+<form method="post" class="card mt-3">{% csrf_token %}
+  <input type="hidden" name="action" value="test_email">
+  <div class="card-header"><h3 class="card-title">发送测试邮件</h3><div class="card-subtitle ms-2">先保存邮件设置</div></div>
+  <div class="card-body d-flex flex-wrap gap-2 filter-bar">
+    <input name="to" type="email" class="form-control" placeholder="收件邮箱" required style="min-width:260px">
+    <button class="btn">{% icon 'send' 18 %}发送</button>
+  </div>
+</form>
+{% endblock %}

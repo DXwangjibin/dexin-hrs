@@ -37,7 +37,7 @@ def response(wb, filename):
     return resp
 
 
-def projects_workbook(data):
+def projects_workbook(data, by_stage=False):
     wb = Workbook()
     people = data["people"]
     headers = ["项目编号", "项目名称", "业务类型", "合同额", "居间费", "已到账"]
@@ -51,6 +51,23 @@ def projects_workbook(data):
             row += [c["contribution"], c["dividend_est"], c["total"]]
         rows.append(row)
     _sheet(wb.active, "项目汇总", headers, rows)
+
+    if by_stage:  # 项目 × 阶段 × 每人
+        headers = ["项目编号", "项目名称", "业务类型", "阶段", "阶段名称", "计划金额", "到账日期", "到账金额",
+                   "分配基数", "股东池"]
+        for p in people:
+            headers += [f"{p}-贡献收益", f"{p}-分红收益(参考)", f"{p}-合计"]
+        rows = []
+        for r in data["rows"]:
+            prj = r["project"]
+            for s in r["stages"]:
+                st, bd = s["stage"], s["breakdown"]
+                row = [prj.code, prj.name, str(prj.rule), f"第{st.seq}期", st.name, st.planned_amount,
+                       st.received_date, st.received_amount, bd.base, bd.shareholder_pool]
+                for c in s["cells"]:
+                    row += [c["contribution"], c["dividend_est"], c["total"]]
+                rows.append(row)
+        _sheet(wb.create_sheet(), "分阶段汇总", headers, rows)
 
     ws = wb.create_sheet()
     rows = []
@@ -68,21 +85,22 @@ def projects_workbook(data):
     return wb
 
 
-def partners_workbook(data):
+def people_workbook(data):
+    """人员收益报表：行=人，列=每个项目（贡献收益、分红收益参考、合计）+ 末列合计。"""
     wb = Workbook()
     projects = data["projects"]
-    headers = ["姓名", "身份", "期初余额"] + [f"{p.code} 贡献" for p in projects] + [
-        "贡献收益合计", "分红收益", "收益合计", "社保公积金扣款", "提取-工资", "提取-退出资款", "提取-报销",
-        "提取-分红", "期末余额"]
+    headers = ["姓名", "身份"]
+    for p in projects:
+        headers += [f"{p.code}-贡献收益", f"{p.code}-分红收益(参考)", f"{p.code}-合计"]
+    headers += ["贡献收益合计", "分红收益(参考)合计", "收益合计"]
     rows = []
-    from .models import AccountEntry as A
     for r in data["rows"]:
-        w = r["withdrawals"]
-        rows.append([str(r["partner"]), r["partner"].get_identity_display(), r["opening"], *r["project_cells"],
-                     r["contribution"], r["dividend"], r["income_total"], r["social_deduct"],
-                     w[A.Kind.PAY_SALARY], w[A.Kind.PAY_EXIT], w[A.Kind.PAY_REIMBURSE], w[A.Kind.PAY_DIVIDEND],
-                     r["closing"]])
-    _sheet(wb.active, f"{data['start']}至{data['end']}", headers, rows)
+        row = [str(r["partner"]), r["partner"].get_identity_display()]
+        for c in r["cells"]:
+            row += [c["contribution"], c["dividend_est"], c["total"]]
+        row += [r["contribution"], r["dividend_est"], r["total"]]
+        rows.append(row)
+    _sheet(wb.active, "人员汇总", headers, rows)
     return wb
 
 

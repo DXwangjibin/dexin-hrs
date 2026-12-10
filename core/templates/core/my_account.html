@@ -1,10 +1,43 @@
 {% extends "core/base.html" %}
 {% load ui %}
 {% block page_title %}我的账户{% if partner %} · {{ partner }}{% endif %}{% endblock %}
+{% block actions %}
+  {% if partner and panel != 'initiate' %}<a class="btn btn-primary" href="?panel=initiate">{% icon 'plus' 18 %}发起项目</a>{% endif %}
+{% endblock %}
 {% block content %}
 {% if not partner %}
 <div class="alert alert-warning">当前登录账号还没有关联人员，请联系 GL 在“人员管理”中为您开通账号。</div>
 {% else %}
+
+{% if panel == 'initiate' %}
+<div class="card mb-3"><div class="card-status-top bg-primary"></div>
+  <div class="card-header"><h3 class="card-title">发起项目</h3>
+    <div class="card-actions"><a class="btn btn-sm" href="{{ request.path }}">关闭</a></div></div>
+  <form method="post">{% csrf_token %}
+    <input type="hidden" name="action" value="initiate">
+    <div class="card mb-3">
+      <div class="card-header"><h3 class="card-title">基本信息</h3></div>
+      <div class="card-body">
+        {% include "core/_hint.html" with text="发起后由 GL 审核，审核通过后其他人员才能申请加入；到账金额由 GL 在“项目管理”里登记。" %}
+        {% include "core/_fields.html" with form=init_form %}
+      </div>
+    </div>
+    {% include "core/_formset.html" with label="付款阶段计划" fs=init_fs %}
+    <div class="card"><div class="card-body d-flex gap-2">
+      <button class="btn btn-primary">{% icon 'check' 18 %}提交发起</button>
+      <a class="btn" href="{{ request.path }}">取消</a>
+    </div></div>
+  </form>
+</div>
+{% elif panel == 'detail' and project %}
+<div class="card mb-3"><div class="card-status-top bg-primary"></div>
+  <div class="card-header"><h3 class="card-title">项目详情：{{ project.code }} {{ project.name }}</h3>
+    <div class="card-subtitle ms-2">{{ project.rule }} · <span class="badge bg-secondary-lt">{{ project.get_status_display }}</span></div>
+    <div class="card-actions"><a class="btn btn-sm" href="{{ request.path }}">关闭</a></div></div>
+  <div class="card-body">{% include "core/_project_detail.html" %}</div>
+</div>
+{% endif %}
+
 <div class="row row-cards mb-3">
   <div class="col-sm-6 col-lg-3"><div class="card card-sm kpi"><div class="card-body">
     <div class="subheader">待分配余额</div><div class="h1">{{ balance|money }}</div>
@@ -17,16 +50,103 @@
     <div class="subheader">累计提取</div><div class="h1">{{ withdraw_total|money }}</div></div></div></div>
 </div>
 
-<div class="card mb-3">
-  <div class="card-header"><h3 class="card-title">我参与的项目</h3></div>
+{% if to_review %}
+<div class="card mb-3"><div class="card-status-top bg-yellow"></div>
+  <div class="card-header"><h3 class="card-title">{% icon 'clock' 18 %} 待我审批</h3>
+    <div class="card-subtitle ms-2">别人申请加入我发起的项目</div></div>
   <div class="table-responsive"><table class="table table-vcenter card-table">
-    <thead><tr><th>项目</th><th class="num">贡献收益</th></tr></thead>
+    <thead><tr><th>项目</th><th>申请人</th><th>角色</th><th class="num">期望占比</th><th>备注</th><th class="w-1"></th></tr></thead>
     <tbody>
-    {% for prj, amt in rep.by_project.items %}<tr><td>{{ prj.code }} {{ prj.name }}</td><td class="num">{{ amt|money }}</td></tr>
-    {% empty %}<tr><td colspan="2" class="empty">暂无</td></tr>{% endfor %}
+    {% for a in to_review %}
+    <tr><td><b>{{ a.project.code }}</b> {{ a.project.name }}</td>
+        <td>{{ a.partner }}</td><td>{{ a.role.name }}</td><td class="num">{{ a.percent|pct }}</td><td class="text-secondary">{{ a.note }}</td>
+        <td class="text-end text-nowrap">
+          <form method="post" action="{% url 'assignment_decide' a.pk %}" class="d-inline">{% csrf_token %}
+            <input type="hidden" name="action" value="approve"><input type="hidden" name="next" value="{{ request.get_full_path }}">
+            <button class="btn btn-sm btn-primary">通过</button></form>
+          <form method="post" action="{% url 'assignment_decide' a.pk %}" class="d-inline">{% csrf_token %}
+            <input type="hidden" name="action" value="reject"><input type="hidden" name="next" value="{{ request.get_full_path }}">
+            <button class="btn btn-sm btn-outline-danger">拒绝</button></form>
+        </td></tr>
+    {% endfor %}
+    </tbody>
+  </table></div>
+  <div class="card-footer text-secondary small">通过时该角色已确认占比合计必须等于 1；通过后自动重算已到账阶段的分配。</div>
+</div>
+{% endif %}
+
+<div class="card mb-3">
+  <div class="card-header"><h3 class="card-title">我的项目</h3>
+    <div class="card-subtitle ms-2">我发起的和我参与的；点“查看分配”在本页展开明细</div></div>
+  <div class="table-responsive"><table class="table table-vcenter card-table">
+    <thead><tr><th>项目</th><th>我的角色</th><th>状态</th><th class="num">已记贡献</th><th>最新进展</th><th class="w-1"></th></tr></thead>
+    <tbody>
+    {% for r in my_projects %}{% with p=r.project %}
+    <tr>
+      <td><b>{{ p.code }}</b> {{ p.name }}
+        {% if r.initiator %}<span class="badge bg-blue-lt ms-1">我发起</span>{% endif %}
+      </td>
+      <td>{% for a in r.roles %}<span class="badge {% if a.status == 'confirmed' %}bg-green-lt{% else %}bg-yellow-lt{% endif %}">{{ a.role.name }} {{ a.percent|pct }}{% if a.status != 'confirmed' %}（待确认）{% endif %}</span>{% empty %}<span class="text-secondary">—</span>{% endfor %}</td>
+      <td><span class="badge bg-secondary-lt">{{ p.get_status_display }}</span></td>
+      <td class="num">{{ r.contribution|money }}</td>
+      <td class="text-secondary">{% if r.progress %}{{ r.progress.date|date:"Y-m-d" }} {{ r.progress.content|truncatechars:40 }}{% else %}暂无{% endif %}</td>
+      <td class="text-end"><a class="btn btn-sm" href="?panel=detail&amp;pk={{ p.pk }}">查看分配</a></td>
+    </tr>
+    {% endwith %}{% empty %}<tr><td colspan="6" class="empty">还没有项目。可以在右上角“发起项目”，或在下面的项目里申请加入。</td></tr>{% endfor %}
     </tbody>
   </table></div>
 </div>
+
+<div class="card mb-3">
+  <div class="card-header"><h3 class="card-title">可申请加入的项目</h3>
+    <div class="card-subtitle ms-2">选一个角色并填写你在该角色里的占比</div></div>
+  <div class="table-responsive"><table class="table table-vcenter card-table">
+    <thead><tr><th>项目</th><th>业务类型</th><th class="num">合同额</th><th>申请加入</th></tr></thead>
+    <tbody>
+    {% for p in open_projects %}
+    <tr>
+      <td><b>{{ p.code }}</b> {{ p.name }}</td>
+      <td>{{ p.rule.name }}</td><td class="num">{{ p.contract_amount|money }}</td>
+      <td>
+        <form method="post" class="d-flex flex-wrap gap-2 align-items-center">{% csrf_token %}
+          <input type="hidden" name="action" value="apply"><input type="hidden" name="project" value="{{ p.pk }}">
+          <select name="role" class="form-select form-select-sm" style="width:auto" required>
+            <option value="">选择角色</option>
+            {% for role in p.role_list %}<option value="{{ role.pk }}">{{ role.name }}（角色比例 {{ role.ratio|pct }}）</option>{% endfor %}
+          </select>
+          <input name="percent" class="form-control form-control-sm text-end" style="width:90px" placeholder="占比" value="1" required>
+          <input name="note" class="form-control form-control-sm" style="width:160px" placeholder="备注（选填）">
+          <button class="btn btn-sm btn-primary">申请加入</button>
+        </form>
+      </td>
+    </tr>
+    {% empty %}<tr><td colspan="4" class="empty">暂时没有可申请的项目</td></tr>{% endfor %}
+    </tbody>
+  </table></div>
+  <div class="card-footer text-secondary small">占比填小数（0.6 表示 60%）；同一角色有多人时，合计必须等于 1。提交后由项目发起人确认。</div>
+</div>
+
+{% if my_requests %}
+<div class="card mb-3">
+  <div class="card-header"><h3 class="card-title">我的申请</h3></div>
+  <div class="table-responsive"><table class="table table-vcenter card-table">
+    <thead><tr><th>项目</th><th>角色</th><th class="num">期望占比</th><th>状态</th><th>备注</th><th class="w-1"></th></tr></thead>
+    <tbody>
+    {% for a in my_requests %}
+    <tr><td>{{ a.project.code }} {{ a.project.name }}</td><td>{{ a.role.name }}</td><td class="num">{{ a.percent|pct }}</td>
+        <td>{% if a.status == 'pending' %}<span class="badge bg-yellow-lt">申请中</span>
+            {% elif a.status == 'rejected' %}<span class="badge bg-red-lt">已拒绝</span>
+            {% else %}<span class="badge bg-secondary-lt">已撤回</span>{% endif %}</td>
+        <td class="text-secondary">{{ a.note }}</td>
+        <td class="text-end">{% if a.status == 'pending' %}
+          <form method="post" action="{% url 'assignment_decide' a.pk %}">{% csrf_token %}
+            <input type="hidden" name="action" value="withdraw"><input type="hidden" name="next" value="{{ request.get_full_path }}">
+            <button class="btn btn-sm">撤回</button></form>{% endif %}</td></tr>
+    {% endfor %}
+    </tbody>
+  </table></div>
+</div>
+{% endif %}
 
 {% url 'ledger_export' partner.pk as exp %}{% include "core/_period.html" with export_url=exp %}
 <div class="card">
@@ -48,3 +168,4 @@
 </div>
 {% endif %}
 {% endblock %}
+{% block scripts %}{% if panel == 'initiate' %}{% include "core/_formset_js.html" %}{% endif %}{% endblock %}

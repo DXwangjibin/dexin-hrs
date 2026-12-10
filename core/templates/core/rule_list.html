@@ -1,0 +1,56 @@
+{% extends "core/base.html" %}
+{% load ui %}
+{% block actions %}
+  {% if is_gl and not panel %}<a class="btn btn-primary" href="?panel=new">{% icon 'plus' 18 %}新增业务类型</a>{% endif %}
+{% endblock %}
+{% block content %}
+{% if hint %}{% include "core/_hint.html" with text=hint %}{% endif %}
+{% if panel %}
+<div class="card mb-3"><div class="card-status-top bg-primary"></div>
+  <div class="card-header"><h3 class="card-title">{% if object %}编辑业务类型：{{ object }}{% else %}新增业务类型{% endif %}</h3>
+    <div class="card-actions"><a class="btn btn-sm" href="{{ request.path }}">关闭</a></div></div>
+  <form method="post">{% csrf_token %}
+    <input type="hidden" name="action" value="save">
+    {% if object %}<input type="hidden" name="pk" value="{{ object.pk }}">{% endif %}
+    <div class="card mb-3">
+      <div class="card-header"><h3 class="card-title">基本信息</h3></div>
+      <div class="card-body">{% include "core/_fields.html" %}</div>
+    </div>
+    {% for label, fs in formsets %}{% include "core/_formset.html" with label=label fs=fs %}{% endfor %}
+    <div class="card"><div class="card-body d-flex gap-2">
+      <button class="btn btn-primary">{% icon 'check' 18 %}保存</button>
+      <a class="btn" href="{{ request.path }}">取消</a>
+    </div></div>
+  </form>
+  {% if object %}
+  <form method="post" class="card-body border-top d-flex justify-content-end" onsubmit="return confirm('确定删除业务类型“{{ object }}”？此操作不能撤销。')">{% csrf_token %}
+    <input type="hidden" name="action" value="delete"><input type="hidden" name="pk" value="{{ object.pk }}">
+    <button class="btn btn-outline-danger">{% icon 'trash' 18 %}删除该业务类型</button>
+  </form>
+  {% endif %}
+</div>
+{% endif %}
+
+<div class="card">
+  <div class="table-responsive">
+  <table class="table table-vcenter card-table">
+    <thead><tr><th>业务类型</th><th>基数扣居间费</th><th class="num">全体股东比例</th><th>贡献人角色</th>
+      <th class="w-1 text-end col-actions">操作</th></tr></thead>
+    <tbody>
+    {% for r in rows %}
+    <tr>
+      <td><b>{{ r.name }}</b></td>
+      <td>{% if r.deduct_intermediary %}<span class="badge bg-green-lt">是</span>{% else %}<span class="badge bg-secondary-lt">否</span>{% endif %}</td>
+      <td class="num">{{ r.shareholder_ratio|pct }}</td>
+      <td class="text-secondary">{{ r.roles_text }}</td>
+      <td class="text-end text-nowrap col-actions">
+        {% if is_gl %}<a class="btn btn-sm" href="?panel=edit&amp;pk={{ r.pk }}">{% icon 'edit' 16 %}编辑</a>{% endif %}
+      </td>
+    </tr>
+    {% empty %}<tr><td colspan="5" class="empty">暂无数据</td></tr>{% endfor %}
+    </tbody>
+  </table>
+  </div>
+</div>
+{% endblock %}
+{% block scripts %}{% if panel %}{% include "core/_formset_js.html" %}{% endif %}{% endblock %}

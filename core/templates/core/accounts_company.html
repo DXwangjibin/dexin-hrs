@@ -1,0 +1,65 @@
+{% extends "core/base.html" %}
+{% load ui %}
+{% block actions %}
+  {% if is_gl and panel != 'new' %}<a class="btn btn-primary" href="?panel=new">{% icon 'plus' 18 %}录入初始余额/调整</a>{% endif %}
+{% endblock %}
+{% block content %}
+{% include "core/_hint.html" with text="公司账户只记公司层面的钱：初始余额、季度留存、承担亏损和调整。固定费用在左侧菜单“固定费用”里维护，季度结算时从股东池扣除，不直接扣这里。" %}
+{% if panel == 'new' %}
+<div class="card mb-3"><div class="card-status-top bg-primary"></div>
+  <div class="card-header"><h3 class="card-title">公司账户录入</h3>
+    <div class="card-actions"><a class="btn btn-sm" href="{{ request.path }}">关闭</a></div></div>
+  <form method="post">{% csrf_token %}
+    <div class="card-body">{% include "core/_fields.html" %}</div>
+    <div class="card-footer d-flex gap-2">
+      <button class="btn btn-primary">{% icon 'check' 18 %}保存</button>
+      <a class="btn" href="{{ request.path }}">取消</a>
+    </div>
+  </form>
+</div>
+{% endif %}
+{% include "core/_period.html" %}
+{% include "core/_account_tabs.html" %}
+{% if tab != 'detail' %}
+<div class="card">
+  <div class="table-responsive"><table class="table table-vcenter card-table">
+    <thead>
+      <tr><th rowspan="2">期间</th><th class="num" rowspan="2">期初余额</th>
+          <th class="num text-center" colspan="3">当期进账</th>
+          <th class="num text-center" colspan="2">当期支出</th>
+          <th class="num" rowspan="2">期末余额</th></tr>
+      <tr><th class="num">初始余额</th><th class="num">季度留存</th><th class="num">调整</th>
+          <th class="num">承担亏损</th><th class="num">调整及其他</th></tr>
+    </thead>
+    <tbody>
+      <tr>
+        <td>{{ start|date:"Y-m-d" }} 至 {{ end|date:"Y-m-d" }}</td>
+        <td class="num">{{ opening|money }}</td>
+        <td class="num">{{ in_initial|money }}</td><td class="num">{{ in_retain|money }}</td><td class="num">{{ in_adjust|money }}</td>
+        <td class="num">{{ out_loss|money }}</td><td class="num">{{ out_other|money }}</td>
+        <td class="num"><b>{{ closing|money }}</b></td>
+      </tr>
+    </tbody>
+  </table></div>
+  <div class="card-footer text-secondary small">期末余额 = 期初余额 + 当期进账 − 当期支出。账户当前余额（含期间外全部流水）：{{ balance|money }}</div>
+</div>
+{% else %}
+<div class="card">
+  <div class="table-responsive"><table class="table table-vcenter card-table">
+    <thead><tr><th>时间</th><th>类型</th><th>来源</th><th>备注</th><th class="num">本期入</th><th class="num">本期出</th><th class="num">余额</th></tr></thead>
+    <tbody>
+    <tr class="total-row"><td colspan="6">期初余额</td><td class="num">{{ opening|money }}</td></tr>
+    {% for r in rows %}{% with e=r.entry %}
+    <tr><td>{{ e.date|date:"Y-m-d" }}</td><td>{{ e.get_kind_display }}</td><td class="text-secondary">{{ r.source }}</td>
+        <td class="text-secondary">{{ e.note }}</td>
+        <td class="num">{% if r.in %}<span class="amt-pos">+{{ r.in|amount }}</span>{% endif %}</td>
+        <td class="num">{% if r.out %}{{ r.out|amount }}{% endif %}</td>
+        <td class="num">{{ r.balance|money }}</td></tr>
+    {% endwith %}{% empty %}<tr><td colspan="7" class="empty">期间内没有流水</td></tr>{% endfor %}
+    <tr class="total-row"><td colspan="4">本期合计 / 期末余额</td><td class="num">{{ total_in|money }}</td><td class="num">{{ total_out|money }}</td><td class="num">{{ closing|money }}</td></tr>
+    </tbody>
+  </table></div>
+  <div class="card-footer text-secondary small">余额 = 上一行余额 + 本期入 − 本期出。流水只增不改；季度留存和承担亏损由季度结算自动入账。</div>
+</div>
+{% endif %}
+{% endblock %}

@@ -3,7 +3,7 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
-<title>{% block title %}{{ title|default:"仪表盘" }}{% endblock %} · 德信收益分配</title>
+<title>{% block title %}{{ title|default:"仪表盘" }}{% endblock %} · {{ system_name }}</title>
 <link rel="icon" href="{% static 'core/logo.svg' %}" type="image/svg+xml">
 <link rel="stylesheet" href="{% static 'core/vendor/tabler/tabler.min.css' %}">
 <link rel="stylesheet" href="{% static 'core/app.css' %}">
@@ -17,34 +17,39 @@
       <button class="navbar-toggler" type="button" data-bs-toggle="collapse" data-bs-target="#sidebar-menu" aria-label="菜单">
         <span class="navbar-toggler-icon"></span>
       </button>
-      <a href="{% url 'home' %}" class="navbar-brand navbar-brand-autodark d-flex align-items-center gap-2 text-decoration-none">
+      <div class="navbar-brand navbar-brand-autodark d-flex align-items-center gap-2">
         {% include "core/partials/logo.svg" with size=36 %}
-        <span class="brand-text"><b>德信收益分配</b><small>DEXIN · HRS</small></span>
-      </a>
+        <span class="brand-text"><b>{{ system_name }}</b><small>{{ company_name }}</small></span>
+      </div>
       <div class="navbar-nav flex-row d-lg-none">
         <form method="post" action="{% url 'logout' %}" class="m-0">{% csrf_token %}
           <button class="btn btn-ghost-light btn-icon" title="退出">{% icon 'logout' %}</button></form>
       </div>
       <div class="collapse navbar-collapse" id="sidebar-menu">
         <ul class="navbar-nav pt-lg-2">
+          <li class="nav-section">我的</li>
           <li class="nav-item"><a class="nav-link {% if n == 'my_account' %}active{% endif %}" href="{% url 'my_account' %}">{% icon 'user-circle' %}<span class="nav-link-title">我的账户</span></a></li>
           {% if can_view_all %}
-          <li class="nav-item"><a class="nav-link {% if n == 'home' %}active{% endif %}" href="{% url 'home' %}">{% icon 'layout-dashboard' %}<span class="nav-link-title">仪表盘</span></a></li>
-          <li class="nav-section">业务</li>
-          <li class="nav-item"><a class="nav-link {% if 'project_' in n %}active{% endif %}" href="{% url 'project_list' %}">{% icon 'briefcase' %}<span class="nav-link-title">项目管理</span></a></li>
+          <li class="nav-section">账户</li>
+          <li class="nav-item"><a class="nav-link {% if n == 'company_list' %}active{% endif %}" href="{% url 'company_list' %}">{% icon 'building-bank' %}<span class="nav-link-title">公司账户</span></a></li>
+          <li class="nav-item"><a class="nav-link {% if n == 'project_accounts' %}active{% endif %}" href="{% url 'project_accounts' %}">{% icon 'briefcase' %}<span class="nav-link-title">项目账户</span></a></li>
+          <li class="nav-item"><a class="nav-link {% if n == 'account_list' %}active{% endif %}" href="{% url 'account_list' %}">{% icon 'wallet' %}<span class="nav-link-title">人员账户</span></a></li>
+          <li class="nav-section">档案</li>
+          <li class="nav-item"><a class="nav-link {% if n == 'partner_list' %}active{% endif %}" href="{% url 'partner_list' %}">{% icon 'users' %}<span class="nav-link-title">人员管理</span></a></li>
+          <li class="nav-item"><a class="nav-link {% if n == 'project_list' %}active{% endif %}" href="{% url 'project_list' %}">{% icon 'briefcase' %}<span class="nav-link-title">项目管理</span></a></li>
+          <li class="nav-item"><a class="nav-link {% if n == 'expense_list' %}active{% endif %}" href="{% url 'expense_list' %}">{% icon 'receipt' %}<span class="nav-link-title">固定费用</span></a></li>
+          <li class="nav-section">结算</li>
+          <li class="nav-item"><a class="nav-link {% if n == 'monthly_settlement' %}active{% endif %}" href="{% url 'monthly_settlement' %}">{% icon 'calendar-stats' %}<span class="nav-link-title">月度结算</span></a></li>
           <li class="nav-item"><a class="nav-link {% if n == 'settlements' %}active{% endif %}" href="{% url 'settlements' %}">{% icon 'calendar-stats' %}<span class="nav-link-title">季度结算</span></a></li>
-          <li class="nav-section">资金</li>
-          <li class="nav-item"><a class="nav-link {% if 'account_' in n or n == 'monthly_withdraw' or n == 'ledger_export' %}active{% endif %}" href="{% url 'account_list' %}">{% icon 'wallet' %}<span class="nav-link-title">合伙人账户</span></a></li>
-          <li class="nav-item"><a class="nav-link {% if 'company_' in n %}active{% endif %}" href="{% url 'company_list' %}">{% icon 'building-bank' %}<span class="nav-link-title">公司账户</span></a></li>
-          <li class="nav-item"><a class="nav-link {% if 'expense_' in n %}active{% endif %}" href="{% url 'expense_list' %}">{% icon 'receipt' %}<span class="nav-link-title">固定费用</span></a></li>
           <li class="nav-section">报表</li>
-          <li class="nav-item"><a class="nav-link {% if n == 'report_projects' %}active{% endif %}" href="{% url 'report_projects' %}">{% icon 'report-analytics' %}<span class="nav-link-title">项目报表</span></a></li>
-          <li class="nav-item"><a class="nav-link {% if n == 'report_partners' %}active{% endif %}" href="{% url 'report_partners' %}">{% icon 'chart-bar' %}<span class="nav-link-title">合伙人报表</span></a></li>
-          <li class="nav-item"><a class="nav-link {% if n == 'statements' %}active{% endif %}" href="{% url 'statements' %}">{% icon 'mail' %}<span class="nav-link-title">对账邮件</span></a></li>
-          <li class="nav-section">设置</li>
-          <li class="nav-item"><a class="nav-link {% if 'partner_' in n %}active{% endif %}" href="{% url 'partner_list' %}">{% icon 'users' %}<span class="nav-link-title">人员管理</span></a></li>
-          <li class="nav-item"><a class="nav-link {% if 'rule_' in n %}active{% endif %}" href="{% url 'rule_list' %}">{% icon 'scale' %}<span class="nav-link-title">分配规则</span></a></li>
-          {% if is_gl %}<li class="nav-item"><a class="nav-link {% if n == 'settings' %}active{% endif %}" href="{% url 'settings' %}">{% icon 'settings' %}<span class="nav-link-title">系统参数</span></a></li>{% endif %}
+          <li class="nav-item"><a class="nav-link {% if n == 'report_projects' %}active{% endif %}" href="{% url 'report_projects' %}">{% icon 'report-analytics' %}<span class="nav-link-title">项目收益报表</span></a></li>
+          <li class="nav-item"><a class="nav-link {% if n == 'report_partners' %}active{% endif %}" href="{% url 'report_partners' %}">{% icon 'chart-bar' %}<span class="nav-link-title">人员收益报表</span></a></li>
+          <li class="nav-item"><a class="nav-link {% if n == 'home' %}active{% endif %}" href="{% url 'home' %}">{% icon 'layout-dashboard' %}<span class="nav-link-title">综合看板</span></a></li>
+          {% if is_gl %}
+          <li class="nav-section">系统</li>
+          <li class="nav-item"><a class="nav-link {% if n == 'rule_list' %}active{% endif %}" href="{% url 'rule_list' %}">{% icon 'scale' %}<span class="nav-link-title">分配规则</span></a></li>
+          <li class="nav-item"><a class="nav-link {% if n == 'settings' %}active{% endif %}" href="{% url 'settings' %}">{% icon 'settings' %}<span class="nav-link-title">系统参数</span></a></li>
+          {% endif %}
           {% endif %}
         </ul>
         <div class="sidebar-user mt-auto d-none d-lg-flex align-items-center gap-2">
@@ -72,15 +77,18 @@
     <div class="page-body">
       <div class="container-xl">
         {% for m in messages %}
-        <div class="alert {% if m.tags == 'error' %}alert-danger{% else %}alert-success{% endif %} alert-dismissible" role="alert">
+        <div class="alert {% if m.tags == 'error' %}alert-danger{% elif m.tags == 'info' %}alert-info{% else %}alert-success{% endif %} alert-dismissible" role="alert">
           {{ m }}<a class="btn-close" data-bs-dismiss="alert" aria-label="关闭"></a>
         </div>
         {% endfor %}
+        {% if not is_gl %}
+        <div class="alert alert-info py-2 mb-3">当前为只读账号：可以查看和导出，不能新增或修改。需要编辑请联系 GL 开通权限。</div>
+        {% endif %}
         {% block content %}{% endblock %}
       </div>
     </div>
     <footer class="footer footer-transparent d-print-none py-3">
-      <div class="container-xl text-secondary small">德信收益分配系统 · 项目制收益分配与合伙人账户</div>
+      <div class="container-xl text-secondary small">{{ company_name }} · {{ system_name }} · 项目制收益分配与合伙人账户</div>
     </footer>
   </div>
 </div>

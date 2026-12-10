@@ -1,0 +1,5 @@
+{% load ui %}
+<ul class="nav nav-tabs mb-3">
+  <li class="nav-item"><a class="nav-link {% if tab != 'detail' %}active{% endif %}" href="?tab=summary&start={{ start|date:'Y-m-d' }}&end={{ end|date:'Y-m-d' }}{% if selector %}&{{ selector.name }}={{ selector.selected }}{% endif %}">总账</a></li>
+  <li class="nav-item"><a class="nav-link {% if tab == 'detail' %}active{% endif %}" href="?tab=detail&start={{ start|date:'Y-m-d' }}&end={{ end|date:'Y-m-d' }}{% if selector %}&{{ selector.name }}={{ selector.selected }}{% endif %}">明细账</a></li>
+</ul>

@@ -1,0 +1,74 @@
+{% extends "core/base.html" %}
+{% load ui %}
+{% block actions %}
+  {% if is_gl and not panel %}<a class="btn btn-primary" href="?panel=new">{% icon 'plus' 18 %}新增费用</a>{% endif %}
+{% endblock %}
+{% block content %}
+{% if hint %}{% include "core/_hint.html" with text=hint %}{% endif %}
+{% if panel %}
+<div class="card mb-3"><div class="card-status-top bg-primary"></div>
+  <div class="card-header"><h3 class="card-title">{% if object %}编辑固定费用{% else %}新增固定费用{% endif %}</h3>
+    <div class="card-actions"><a class="btn btn-sm" href="{{ request.path }}">关闭</a></div></div>
+  <form method="post">{% csrf_token %}
+    <input type="hidden" name="action" value="save">
+    {% if object %}<input type="hidden" name="pk" value="{{ object.pk }}">{% endif %}
+    <div class="card-body">{% include "core/_fields.html" %}</div>
+    <div class="card-footer d-flex gap-2">
+      <button class="btn btn-primary">{% icon 'check' 18 %}保存</button>
+      <a class="btn" href="{{ request.path }}">取消</a>
+    </div>
+  </form>
+</div>
+{% endif %}
+
+<div class="card">
+  <div class="card-header">
+    <form method="get" class="d-flex flex-wrap gap-2 ms-auto filter-bar">
+      {% for f in filters %}
+        {% if f.type == 'select' %}
+          <select name="{{ f.name }}" class="form-select" style="width:auto">
+            <option value="">全部{{ f.label }}</option>
+            {% for v, t in f.options %}<option value="{{ v }}" {% if v == f.value %}selected{% endif %}>{{ t }}</option>{% endfor %}
+          </select>
+        {% elif f.type == 'date' %}
+          <span class="text-secondary align-self-center">{{ f.label }}</span>
+          <input type="date" name="{{ f.name }}" value="{{ f.value }}" class="form-control" style="width:auto">
+        {% else %}
+          <div class="input-icon"><span class="input-icon-addon">{% icon 'search' 18 %}</span>
+            <input name="{{ f.name }}" class="form-control" value="{{ f.value }}" placeholder="{{ f.label }}"></div>
+        {% endif %}
+      {% endfor %}
+      <button class="btn">{% icon 'search' 18 %}查询</button>
+      {% if request.GET %}<a class="btn btn-link" href="{{ request.path }}">重置</a>{% endif %}
+    </form>
+  </div>
+  <div class="table-responsive">
+  <table class="table table-vcenter card-table">
+    <thead><tr><th>日期</th><th>类别</th><th class="num">金额</th><th>说明</th><th>系统生成</th>
+      <th class="w-1 text-end col-actions">操作</th></tr></thead>
+    <tbody>
+    {% for r in rows %}{% with e=r.obj %}
+    <tr>
+      <td>{{ e.date|date:"Y-m-d" }}</td>
+      <td>{{ e.get_category_display }}</td>
+      <td class="num">{{ e.amount|money }}</td>
+      <td class="text-secondary">{{ e.note }}</td>
+      <td>{% if e.auto %}<span class="badge bg-secondary-lt">系统生成</span>{% else %}否{% endif %}</td>
+      <td class="text-end text-nowrap col-actions">
+        {% if is_gl %}
+          {% if r.locked %}<span class="badge bg-secondary-lt">{{ r.locked }}</span>
+          {% else %}
+          <a class="btn btn-sm" href="?panel=edit&amp;pk={{ e.pk }}">{% icon 'edit' 16 %}编辑</a>
+          <form method="post" class="d-inline" onsubmit="return confirm('确定删除这笔费用？此操作不能撤销。')">{% csrf_token %}
+            <input type="hidden" name="action" value="delete"><input type="hidden" name="pk" value="{{ e.pk }}">
+            <button class="btn btn-sm btn-outline-danger">{% icon 'trash' 16 %}删除</button></form>
+          {% endif %}
+        {% endif %}
+      </td>
+    </tr>
+    {% endwith %}{% empty %}<tr><td colspan="6" class="empty">暂无数据</td></tr>{% endfor %}
+    </tbody>
+  </table>
+  </div>
+</div>
+{% endblock %}

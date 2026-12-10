@@ -47,7 +47,9 @@ def connection():
 def send_test(to: str) -> None:
     conn, c = connection()
     EmailMultiAlternatives(
-        "【德信收益分配】测试邮件", f"这是一封测试邮件，SMTP 配置来源：{c['source']}，服务器：{c['host'] or '未配置'}。",
+        f"【{settings.SYSTEM_NAME}】测试邮件",
+        f"这是一封来自 {settings.COMPANY_NAME} {settings.SYSTEM_NAME} 的测试邮件，"
+        f"SMTP 配置来源：{c['source']}，服务器：{c['host'] or '未配置'}。",
         c["from_email"], [to], connection=conn,
     ).send()
 
@@ -66,9 +68,11 @@ def build_statement(partner: Partner, year: int, month: int) -> EmailMultiAltern
     ytd = svc.partner_report(partner, dt.date(year, 1, 1), end)
     led = svc.ledger(partner, start, end)
     ctx = {"partner": partner, "year": year, "month": month, "m": month_rep, "ytd": ytd, "ledger": led,
-           "site_url": settings.HRS_SITE_URL}
+           "site_url": settings.HRS_SITE_URL, "company_name": settings.COMPANY_NAME,
+           "system_name": settings.SYSTEM_NAME}
     html = render_to_string("core/email/statement.html", ctx)
-    msg = EmailMultiAlternatives(f"【收益对账表】{partner} {year}年{month}月", strip_tags(html))
+    msg = EmailMultiAlternatives(
+        f"【{settings.COMPANY_NAME}】{partner} {year}年{month}月收益对账表", strip_tags(html))
     msg.attach_alternative(html, "text/html")
     buf = BytesIO()
     excel.ledger_workbook(partner, led).save(buf)
