@@ -13,10 +13,9 @@ from django.views.generic import CreateView, DeleteView, DetailView, ListView, T
 from . import forms as f
 from . import models as m
 from . import services as svc
+from .access import is_gl
 
 
-def is_gl(user) -> bool:
-    return user.is_authenticated and (user.is_superuser or user.groups.filter(name="GL").exists())
 
 
 class GLRequired(LoginRequiredMixin, UserPassesTestMixin):
@@ -125,8 +124,14 @@ class PartnerList(SimpleList):
     title = "人员管理"
     columns = [("name", "姓名"), ("identity", "身份"), ("share_ratio", "持股份额"), ("receives_dividend", "参与分红"),
                ("insured", "公司参保"), ("social_base", "社保实际基数"), ("fund_base", "公积金实际基数"),
-               ("email", "邮箱"), ("active", "在职")]
+               ("email", "邮箱"), ("login_name", "登录账号"), ("active", "在职")]
     create_url, edit_url = "partner_create", "partner_edit"
+
+    def get_queryset(self):
+        qs = m.Partner.objects.select_related("user").order_by("-active", "id")
+        for p in qs:
+            p.login_name = (p.user.username + ("" if p.user.is_active else "（已停用）")) if p.user else "未开通"
+        return qs
     ordering = ("-active", "id")
 
 
@@ -138,6 +143,15 @@ class PartnerCreate(SimpleForm, CreateView):
 class PartnerUpdate(SimpleForm, UpdateView):
     model, form_class, title = m.Partner, f.PartnerForm, "编辑人员"
     success_url = reverse_lazy("partner_list")
+
+    def get_context_data(self, **kw):
+        ctx = super().get_context_data(**kw)
+        u = self.object.user
+        ctx["account_panel"] = {
+            "user": u, "is_gl": bool(u and is_gl(u)),
+            "suggest": self.object.email.split("@")[0] if self.object.email else "",
+        }
+        return ctx
 
 
 # 固定费用
@@ -381,3 +395,131 @@ class ProjectDelete(GLRequired, DeleteView):
             messages.error(self.request, "项目已有过账记录，不能删除。")
             return redirect("project_detail", self.object.pk)
         return super().form_valid(form)
+
+
+# ---------------------------------------------------------------- 登录账号管理
+
+
+def _random_password() -> str:
+    import secrets
+    import string
+
+    alphabet = string.ascii_letters + string.digits
+    while True:
+        pw = "".join(secrets.choice(alphabet) for _ in range(10))
+        if any(c.isdigit() for c in pw) and any(c.isalpha() for c in pw):
+            return pw
+
+
+class PartnerAccount(GLRequired, View):
+    """GL 为人员创建账号、重置密码、停用/启用、设置 GL 权限。"""
+
+    def post(self, request, pk):
+        from django.contrib.auth.models import Group, User
+
+        person = get_object_or_404(m.Partner, pk=pk)
+        action = request.POST.get("action")
+        u = person.user
+        back = redirect("partner_edit", pk)
+        if action == "create":
+            if u:
+                messages.error(request, "该人员已有登录账号")
+                return back
+            username = (request.POST.get("username") or "").strip()
+            if not username:
+                messages.error(request, "请填写登录用户名")
+                return back
+            if User.objects.filter(username=username).exists():
+                messages.error(request, f"用户名 {username} 已被使用")
+                return back
+            pw = _random_password()
+            u = User.objects.create_user(username, email=person.email, password=pw, first_name=person.name)
+            person.user, person.must_change_password = u, True
+            person.save(update_fields=["user", "must_change_password"])
+            messages.success(request, f"已创建账号 {username}，初始密码：{pw}（只显示这一次，请转告本人，首次登录须修改）")
+        elif not u:
+            messages.error(request, "该人员还没有登录账号")
+        elif action == "reset":
+            pw = _random_password()
+            u.set_password(pw)
+            u.save()
+            person.must_change_password = True
+            person.save(update_fields=["must_change_password"])
+            messages.success(request, f"{u.username} 的新密码：{pw}（只显示这一次，下次登录须修改）")
+        elif action == "toggle_active":
+            if u == request.user:
+                messages.error(request, "不能停用自己的账号")
+                return back
+            u.is_active = not u.is_active
+            u.save(update_fields=["is_active"])
+            messages.success(request, f"账号 {u.username} 已{'启用' if u.is_active else '停用'}")
+        elif action == "toggle_gl":
+            gl, _ = Group.objects.get_or_create(name="GL")
+            if u.groups.filter(pk=gl.pk).exists():
+                if u == request.user:
+                    messages.error(request, "不能取消自己的 GL 权限")
+                    return back
+                u.groups.remove(gl)
+                messages.success(request, f"已取消 {person} 的 GL 权限")
+            else:
+                u.groups.add(gl)
+                messages.success(request, f"已授予 {person} GL 权限（可编辑全部数据）")
+        return back
+
+
+class MyAccount(LoginRequiredMixin, View):
+    """我的账户：本人余额、流水、各项目贡献。"""
+
+    def get(self, request):
+        from .access import person_of
+
+        p = person_of(request.user)
+        if p is None:
+            return render(request, "core/my_account.html", {"title": "我的账户", "partner": None})
+        start = _parse_date(request.GET.get("start"))
+        end = _parse_date(request.GET.get("end"))
+        rep = svc.partner_report(p, dt.date(2000, 1, 1), dt.date.today())
+        return render(request, "core/my_account.html", {
+            "title": "我的账户", "partner": p, "ledger": svc.ledger(p, start, end), "start": start, "end": end,
+            "balance": svc.balance(p), "rep": rep, "withdraw_total": sum(rep["withdrawals"].values()),
+        })
+
+
+def _parse_date(v):
+    try:
+        return dt.date.fromisoformat(v)
+    except (TypeError, ValueError):
+        return None
+
+
+class PasswordChange(LoginRequiredMixin, View):
+    """修改密码；首次登录或被重置后强制进入此页。"""
+
+    def get(self, request, form=None):
+        from django.contrib.auth.forms import PasswordChangeForm
+
+        from .access import person_of
+
+        p = person_of(request.user)
+        return render(request, "registration/password_change.html", {
+            "title": "修改密码", "form": form or PasswordChangeForm(request.user),
+            "forced": bool(p and p.must_change_password),
+        })
+
+    def post(self, request):
+        from django.contrib.auth import update_session_auth_hash
+        from django.contrib.auth.forms import PasswordChangeForm
+
+        from .access import person_of
+
+        form = PasswordChangeForm(request.user, request.POST)
+        if not form.is_valid():
+            return self.get(request, form)
+        form.save()
+        update_session_auth_hash(request, form.user)
+        p = person_of(request.user)
+        if p and p.must_change_password:
+            p.must_change_password = False
+            p.save(update_fields=["must_change_password"])
+        messages.success(request, "密码已修改")
+        return redirect("home")

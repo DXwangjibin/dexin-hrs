@@ -27,6 +27,8 @@
       </div>
       <div class="collapse navbar-collapse" id="sidebar-menu">
         <ul class="navbar-nav pt-lg-2">
+          <li class="nav-item"><a class="nav-link {% if n == 'my_account' %}active{% endif %}" href="{% url 'my_account' %}">{% icon 'user-circle' %}<span class="nav-link-title">我的账户</span></a></li>
+          {% if can_view_all %}
           <li class="nav-item"><a class="nav-link {% if n == 'home' %}active{% endif %}" href="{% url 'home' %}">{% icon 'layout-dashboard' %}<span class="nav-link-title">仪表盘</span></a></li>
           <li class="nav-section">业务</li>
           <li class="nav-item"><a class="nav-link {% if 'project_' in n %}active{% endif %}" href="{% url 'project_list' %}">{% icon 'briefcase' %}<span class="nav-link-title">项目管理</span></a></li>
@@ -43,10 +45,12 @@
           <li class="nav-item"><a class="nav-link {% if 'partner_' in n %}active{% endif %}" href="{% url 'partner_list' %}">{% icon 'users' %}<span class="nav-link-title">人员管理</span></a></li>
           <li class="nav-item"><a class="nav-link {% if 'rule_' in n %}active{% endif %}" href="{% url 'rule_list' %}">{% icon 'scale' %}<span class="nav-link-title">分配规则</span></a></li>
           {% if is_gl %}<li class="nav-item"><a class="nav-link {% if n == 'settings' %}active{% endif %}" href="{% url 'settings' %}">{% icon 'settings' %}<span class="nav-link-title">系统参数</span></a></li>{% endif %}
+          {% endif %}
         </ul>
         <div class="sidebar-user mt-auto d-none d-lg-flex align-items-center gap-2">
-          <span class="avatar avatar-sm bg-primary-lt">{{ user.get_username|slice:":1"|upper }}</span>
-          <div class="flex-fill">{{ user.get_username }}<div class="small opacity-50">{% if is_gl %}GL · 可编辑{% else %}只读{% endif %}</div></div>
+          {% firstof me.name user.get_username as display_name %}
+          <span class="avatar avatar-sm bg-primary-lt">{{ display_name|slice:":1"|upper }}</span>
+          <div class="flex-fill">{{ display_name }}<div class="small opacity-50">{% if is_gl %}GL · 可编辑{% elif can_view_all %}只读{% else %}仅本人{% endif %} · <a href="{% url 'password_change' %}" class="text-reset">改密码</a></div></div>
           <form method="post" action="{% url 'logout' %}" class="m-0">{% csrf_token %}
             <button class="btn btn-ghost-light btn-icon btn-sm" title="退出">{% icon 'logout' 18 %}</button></form>
         </div>

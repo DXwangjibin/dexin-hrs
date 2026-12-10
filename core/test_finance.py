@@ -19,6 +19,8 @@ class FinanceViewTest(TestCase):
         self.gl = User.objects.create_user("gl", password="x")
         self.gl.groups.add(Group.objects.create(name="GL"))
         self.viewer = User.objects.create_user("viewer", password="x")
+        self.ww.user = self.viewer  # 合伙人账号：只读全部
+        self.ww.save()
 
     def test_pages_render_for_viewer(self):
         self.client.force_login(self.viewer)

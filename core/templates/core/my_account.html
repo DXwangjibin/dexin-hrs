@@ -1,0 +1,50 @@
+{% extends "core/base.html" %}
+{% load ui %}
+{% block page_title %}我的账户{% if partner %} · {{ partner }}{% endif %}{% endblock %}
+{% block content %}
+{% if not partner %}
+<div class="alert alert-warning">当前登录账号还没有关联人员，请联系 GL 在“人员管理”中为您开通账号。</div>
+{% else %}
+<div class="row row-cards mb-3">
+  <div class="col-sm-6 col-lg-3"><div class="card card-sm kpi"><div class="card-body">
+    <div class="subheader">待分配余额</div><div class="h1">{{ balance|money }}</div>
+    {% if balance < 0 %}<span class="badge bg-red-lt mt-1">已预支</span>{% endif %}</div></div></div>
+  <div class="col-sm-6 col-lg-3"><div class="card card-sm kpi"><div class="card-body">
+    <div class="subheader">累计贡献收益</div><div class="h1">{{ rep.contribution|money }}</div></div></div></div>
+  {% if partner.is_partner %}<div class="col-sm-6 col-lg-3"><div class="card card-sm kpi"><div class="card-body">
+    <div class="subheader">累计分红收益</div><div class="h1">{{ rep.dividend|money }}</div></div></div></div>{% endif %}
+  <div class="col-sm-6 col-lg-3"><div class="card card-sm kpi"><div class="card-body">
+    <div class="subheader">累计提取</div><div class="h1">{{ withdraw_total|money }}</div></div></div></div>
+</div>
+
+<div class="card mb-3">
+  <div class="card-header"><h3 class="card-title">我参与的项目</h3></div>
+  <div class="table-responsive"><table class="table table-vcenter card-table">
+    <thead><tr><th>项目</th><th class="num">贡献收益</th></tr></thead>
+    <tbody>
+    {% for prj, amt in rep.by_project.items %}<tr><td>{{ prj.code }} {{ prj.name }}</td><td class="num">{{ amt|money }}</td></tr>
+    {% empty %}<tr><td colspan="2" class="empty">暂无</td></tr>{% endfor %}
+    </tbody>
+  </table></div>
+</div>
+
+{% url 'ledger_export' partner.pk as exp %}{% include "core/_period.html" with export_url=exp %}
+<div class="card">
+  <div class="card-header"><h3 class="card-title">账户流水</h3></div>
+  <div class="table-responsive">
+  <table class="table table-vcenter card-table">
+    <thead><tr><th>日期</th><th>类型</th><th>说明</th><th class="num">金额</th><th class="num">余额</th></tr></thead>
+    <tbody>
+    <tr class="total-row"><td></td><td>期初余额</td><td></td><td></td><td class="num">{{ ledger.opening|money }}</td></tr>
+    {% for r in ledger.rows %}{% with e=r.entry %}
+    <tr><td>{{ e.date|date:"Y-m-d" }}</td>
+        <td><span class="badge {% if e.amount < 0 %}bg-orange-lt{% else %}bg-green-lt{% endif %}">{{ e.get_kind_display }}</span></td>
+        <td class="text-secondary">{{ e.note }}</td>
+        <td class="num">{% if e.amount > 0 %}<span class="amt-pos">+{{ e.amount|amount }}</span>{% else %}{{ e.amount|money }}{% endif %}</td><td class="num">{{ r.balance|money }}</td></tr>
+    {% endwith %}{% empty %}<tr><td colspan="5" class="empty">暂无流水</td></tr>{% endfor %}
+    </tbody>
+  </table>
+  </div>
+</div>
+{% endif %}
+{% endblock %}

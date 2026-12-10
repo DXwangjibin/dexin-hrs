@@ -11,13 +11,15 @@ python manage.py createsuperuser # 创建管理员（拥有 GL 权限）
 python manage.py runserver        # 打开 http://127.0.0.1:8000
 ```
 
-演示：在空库上运行 `python manage.py load_demo`，会装入样例数据和账号 gl / viewer（密码 demo12345）。
+演示：在空库上运行 `python manage.py load_demo`，会装入样例数据和账号 zhangsan（GL）、lisi（合伙人只读）、xiaozhao（员工仅本人），密码都是 demo12345。
 
 ## 权限
 
-- 超级管理员或 “GL” 组的用户：可编辑所有数据。在 /admin/ 的“组”里建一个名为 GL 的组，把用户加进去。
-- 其他登录用户：只读。
-- 人员表可关联登录账号，后续用于“我的账户”。
+每个人员一个登录账号，由 GL 在“人员管理”中开通、重置密码、停用或设为 GL。首次登录须修改密码。
+
+- GL（或超级管理员）：查看和编辑全部
+- 合伙人（GP/LP）：查看全部，只读
+- 非合伙人：只看“我的账户”（自己的余额、流水、项目贡献）；系统参数可放开
 
 ## 页面
 
