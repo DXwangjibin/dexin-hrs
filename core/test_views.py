@@ -11,15 +11,16 @@ from . import services as svc
 from .models import AccountEntry, CompanyEntry, FixedExpense, Partner, Project, Rule, SystemSetting
 
 
-def project_post(rule, stages, code="P900", contract="100000", fee="0", extra=None):
+def project_post(rule, stages, contract="100000", fee="0", extra=None):
+    """项目编号与阶段序号都由系统自动生成，提交里不再带这两个字段。"""
     data = {
         "action": "save",
-        "code": code, "name": "测试项目", "rule": rule.pk, "contract_amount": contract,
+        "name": "测试项目", "rule": rule.pk, "contract_amount": contract,
         "intermediary_fee": fee, "sign_date": "",
         "stages-TOTAL_FORMS": len(stages), "stages-INITIAL_FORMS": 0,
     }
-    for i, (seq, planned, received, date) in enumerate(stages):
-        data.update({f"stages-{i}-seq": seq, f"stages-{i}-name": "", f"stages-{i}-planned_amount": planned,
+    for i, (planned, received, date) in enumerate(stages):
+        data.update({f"stages-{i}-name": "", f"stages-{i}-planned_amount": planned,
                      f"stages-{i}-planned_date": "", f"stages-{i}-received_amount": received,
                      f"stages-{i}-received_date": date})
     data.update(extra or {})
@@ -92,8 +93,10 @@ class ViewTest(TestCase):
         self.client.force_login(self.gl)
         sales = self.dev.roles.get(name="销售和回款")
         r = self.client.post(reverse("project_list"), project_post(
-            self.dev, [(1, "60000", "60000", "2026-01-10"), (2, "40000", "0", "")], fee="10000"))
-        prj = Project.objects.get(code="P900")
+            self.dev, [("60000", "60000", "2026-01-10"), ("40000", "0", "")], fee="10000"))
+        prj = Project.objects.get()
+        self.assertEqual(prj.code, "P001")  # 项目编号由系统自动生成
+        self.assertEqual([s.seq for s in prj.stages.order_by("seq")], [1, 2])  # 阶段序号按行自动编号
         self.assertRedirects(r, reverse("project_list"))
         self.assertEqual(svc.balance(self.p), D("0"))  # 还没有成员，不产生贡献收益
         add_member(self.client, prj, sales, self.p)
@@ -101,7 +104,7 @@ class ViewTest(TestCase):
 
     def test_planned_must_equal_contract(self):
         self.client.force_login(self.gl)
-        r = self.client.post(reverse("project_list"), project_post(self.dev, [(1, "50000", "0", "")]))
+        r = self.client.post(reverse("project_list"), project_post(self.dev, [("50000", "0", "")]))
         self.assertContains(r, "应等于合同额")
         self.assertFalse(Project.objects.exists())
 
@@ -109,8 +112,8 @@ class ViewTest(TestCase):
         self.client.force_login(self.gl)
         other = Partner.objects.create(name="乙", identity="GP", share_ratio=D("0"))
         rd = self.dev.roles.get(name="研发测试和实施")
-        self.client.post(reverse("project_list"), project_post(self.dev, [(1, "100000", "0", "")]))
-        prj = Project.objects.get(code="P900")
+        self.client.post(reverse("project_list"), project_post(self.dev, [("100000", "0", "")]))
+        prj = Project.objects.get()
         add_member(self.client, prj, rd, self.p, "0.6")
         r = add_member(self.client, prj, rd, other, "0.6")
         self.assertContains(r, "不得超过 1")
@@ -119,8 +122,8 @@ class ViewTest(TestCase):
     def test_members_add_and_remove(self):
         self.client.force_login(self.gl)
         sales = self.dev.roles.get(name="销售和回款")
-        self.client.post(reverse("project_list"), project_post(self.dev, [(1, "100000", "100000", "2026-01-10")]))
-        prj = Project.objects.get(code="P900")
+        self.client.post(reverse("project_list"), project_post(self.dev, [("100000", "100000", "2026-01-10")]))
+        prj = Project.objects.get()
         r = add_member(self.client, prj, sales, self.p)
         self.assertContains(r, "已添加成员")
         self.assertEqual(svc.balance(self.p), D("10000.00"))
@@ -134,8 +137,8 @@ class ViewTest(TestCase):
     def test_members_locked_after_settlement(self):
         self.client.force_login(self.gl)
         sales = self.dev.roles.get(name="销售和回款")
-        self.client.post(reverse("project_list"), project_post(self.dev, [(1, "100000", "100000", "2026-01-10")]))
-        prj = Project.objects.get(code="P900")
+        self.client.post(reverse("project_list"), project_post(self.dev, [("100000", "100000", "2026-01-10")]))
+        prj = Project.objects.get()
         svc.settle_quarter(2026, 1)
         r = add_member(self.client, prj, sales, self.p)
         self.assertContains(r, "已结算")
@@ -144,11 +147,11 @@ class ViewTest(TestCase):
     def test_settled_quarter_locks_stage_and_expense(self):
         self.client.force_login(self.gl)
         self.client.post(reverse("project_list"), project_post(
-            self.dev, [(1, "100000", "100000", "2026-01-10")]))
+            self.dev, [("100000", "100000", "2026-01-10")]))
         svc.settle_quarter(2026, 1)
-        prj = Project.objects.get(code="P900")
+        prj = Project.objects.get()
         st = prj.stages.get()
-        data = project_post(self.dev, [(1, "100000", "90000", "2026-01-10")])
+        data = project_post(self.dev, [("100000", "90000", "2026-01-10")])
         data.update({"pk": prj.pk, "stages-INITIAL_FORMS": 1, "stages-0-id": st.pk})
         r = self.client.post(reverse("project_list"), data)
         self.assertContains(r, "已分红结算")
@@ -160,10 +163,10 @@ class ViewTest(TestCase):
         self.client.force_login(self.gl)
         sales = self.dev.roles.get(name="销售和回款")
         self.client.post(reverse("project_list"), project_post(
-            self.dev, [(1, "100000", "100000", "2026-01-10")]))
-        prj = Project.objects.get(code="P900")
+            self.dev, [("100000", "100000", "2026-01-10")]))
+        prj = Project.objects.get()
         add_member(self.client, prj, sales, self.p)
-        data = project_post(self.dev, [(1, "100000", "50000", "2026-01-10")])
+        data = project_post(self.dev, [("100000", "50000", "2026-01-10")])
         data.update({"pk": prj.pk, "stages-INITIAL_FORMS": 1, "stages-0-id": prj.stages.get().pk})
         self.client.post(reverse("project_list"), data)
         self.assertEqual(AccountEntry.objects.filter(partner=self.p).count(), 2)
@@ -182,6 +185,25 @@ class ViewTest(TestCase):
         self.assertContains(r, "60,000.00")    # 从表：阶段金额
         self.assertContains(r, "2026-01-15")   # 从表：到账日期
 
+    def test_project_focus_panels_only_show_current_project(self):
+        """详情/编辑面板聚焦当前项目：不再渲染项目列表和其他项目的阶段弹窗。"""
+        sample.load()
+        self.client.force_login(self.gl)
+        p1 = Project.objects.get(code="P001")
+        p2 = Project.objects.get(code="P002")
+        for panel, heading in (("detail", f"项目详情：{p1.code}"),
+                               ("edit", f"编辑项目：{p1.code}")):
+            r = self.client.get(reverse("project_list"), {"panel": panel, "pk": p1.pk})
+            self.assertEqual(r.status_code, 200)
+            self.assertContains(r, heading)
+            self.assertNotContains(r, p2.code)            # 其他项目编号
+            self.assertNotContains(r, "<th>项目编号</th>")  # 主表表头（编辑表单里也有“项目编号”标签，不能用纯文本判断）
+            self.assertNotContains(r, f'id="stages-{p2.pk}"')  # 其他项目的阶段弹窗
+        # 关闭面板后，列表页仍展示全部项目
+        r = self.client.get(reverse("project_list"))
+        self.assertContains(r, p2.code)
+        self.assertContains(r, "<th>项目编号</th>")
+
     def test_readonly_project_list_has_no_edit_panels(self):
         sample.load()
         self.client.force_login(self.lp_user)
@@ -196,19 +218,21 @@ class ViewTest(TestCase):
     def test_project_list_type_filter_and_left_toolbar(self):
         self.client.force_login(self.gl)
         other = Rule.objects.create(name="测试运维", shareholder_ratio=D("0.5"))
-        self.client.post(reverse("project_list"), project_post(self.dev, [(1, "100000", "0", "")], code="P901"))
-        self.client.post(reverse("project_list"), project_post(other, [(1, "100000", "0", "")], code="P902"))
+        self.client.post(reverse("project_list"), project_post(self.dev, [("100000", "0", "")]))
+        self.client.post(reverse("project_list"), project_post(other, [("100000", "0", "")]))
+        first, second = Project.objects.order_by("id")
+        self.assertEqual((first.code, second.code), ("P001", "P002"))  # 编号按创建顺序自动顺延
         r = self.client.get(reverse("project_list"), {"rule": str(other.pk)})
-        self.assertContains(r, "P902")
-        self.assertNotContains(r, "P901")
+        self.assertContains(r, second.code)
+        self.assertNotContains(r, first.code)
         self.assertContains(r, "全部业务类型")
         self.assertNotContains(r, "gap-2 ms-auto filter-bar")
 
     def test_quick_payment_records_received_and_posts(self):
         self.client.force_login(self.gl)
         sales = self.dev.roles.get(name="销售和回款")
-        self.client.post(reverse("project_list"), project_post(self.dev, [(1, "100000", "0", "")], code="P903"))
-        prj = Project.objects.get(code="P903")
+        self.client.post(reverse("project_list"), project_post(self.dev, [("100000", "0", "")]))
+        prj = Project.objects.get()
         add_member(self.client, prj, sales, self.p)
         stage = prj.stages.get()
         r = self.client.get(reverse("project_list"), {"panel": "payment", "pk": prj.pk})
@@ -229,8 +253,8 @@ class ViewTest(TestCase):
     def test_quick_payment_rejects_amount_over_contract(self):
         self.client.force_login(self.gl)
         self.client.post(reverse("project_list"), project_post(
-            self.dev, [(1, "60000", "0", ""), (2, "40000", "0", "")], code="P904"))
-        prj = Project.objects.get(code="P904")
+            self.dev, [("60000", "0", ""), ("40000", "0", "")]))
+        prj = Project.objects.get()
         first, second = prj.stages.order_by("seq")
         self.client.post(reverse("project_list"), {
             "action": "payment", "pk": prj.pk, "stage": first.pk,
@@ -246,8 +270,8 @@ class ViewTest(TestCase):
 
     def test_delete_project_inline(self):
         self.client.force_login(self.gl)
-        self.client.post(reverse("project_list"), project_post(self.dev, [(1, "100000", "0", "")]))
-        prj = Project.objects.get(code="P900")
+        self.client.post(reverse("project_list"), project_post(self.dev, [("100000", "0", "")]))
+        prj = Project.objects.get()
         r = self.client.get(reverse("project_list"), {"panel": "delete", "pk": prj.pk})
         self.assertContains(r, "确定删除")
         self.assertTrue(Project.objects.filter(pk=prj.pk).exists())
@@ -354,7 +378,7 @@ class ViewTest(TestCase):
     def test_negative_and_out_of_range_values_are_rejected(self):
         self.client.force_login(self.gl)
         r = self.client.post(reverse("project_list"),
-                             project_post(self.dev, [(1, "50000", "-20000", "2026-01-05")], contract="50000"))
+                             project_post(self.dev, [("50000", "-20000", "2026-01-05")], contract="50000"))
         self.assertEqual(Project.objects.count(), 0)
         self.assertContains(r, "大于或等于")
         self.client.post(reverse("expense_list"),

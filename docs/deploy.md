@@ -174,18 +174,21 @@ gunzip -c /var/backups/dexin-hrs/dexin_hrs-YYYY-MM-DD.sql.gz \
 - MySQL 8 默认严格模式：超长字符串、空串写数值列会直接报错，不再静默截断。导入历史数据时要留意。
 - `deploy/install_linux.sh` 仍按 SQLite 设计（依赖 sqlite3、用 `.backup` 定时备份）。用 MySQL 时请走 Docker 部署，或自行调整依赖与备份命令。
 
-## 7. Docker 部署的定时任务（对账邮件、备份）
+## 7. Docker 部署的定时任务（对账邮件、拉取计量、备份）
 
-镜像和 `docker-compose.yml` 里没有定时任务。Docker 部署装完后，在宿主机用 root 执行 `crontab -e` 加上下面两行，否则月度对账邮件不会发送、数据库也没有备份：
+镜像和 `docker-compose.yml` 里没有定时任务。Docker 部署装完后，在宿主机用 root 执行 `crontab -e` 加上下面几行，否则月度对账邮件不会发送、随量项目不会自动拉取、数据库也没有备份：
 
 ```cron
 # 每天 9:00 检查是否到“每月发送日”，到了就发上月对账表
 0 9 * * * docker exec dexin-hrs python manage.py send_statements --scheduled >> /opt/dexin-hrs/logs/statements.log 2>&1
+# 每天 10:00 向周边系统拉取随量项目的上一期间应收款（只写计划付款金额，不影响已入账分配）
+0 10 * * * docker exec dexin-hrs python manage.py sync_usage --scheduled >> /opt/dexin-hrs/logs/sync_usage.log 2>&1
 # 每天 2:00 备份 SQLite，保留 30 天（用 MySQL 时换成第 6 节的备份命令）
 0 2 * * * mkdir -p /var/backups/dexin-hrs && sqlite3 /opt/dexin-hrs/data/db.sqlite3 ".backup '/var/backups/dexin-hrs/hrs-'$(date +\%F)'.sqlite3'" && find /var/backups/dexin-hrs -name 'hrs-*.sqlite3' -mtime +30 -delete
 ```
 
-加完后用 `crontab -l` 确认已写入。这两行未在真实主机上演练过，上线后请次日查看 `logs/statements.log` 和备份目录确认生效。
+加完后用 `crontab -l` 确认已写入。这些行未在真实主机上演练过，上线后请次日查看 `logs/statements.log`、`logs/sync_usage.log` 和备份目录确认生效。
+拉取失败只会记在「计量拉取记录」里、不改任何业务数据；需要人工介入时可在项目编辑面板手工补录。
 
 ## 附：手动运行（开发或临时试用）
 

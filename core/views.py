@@ -5,7 +5,6 @@
 """
 import datetime as dt
 import re
-import secrets
 from decimal import Decimal, InvalidOperation
 
 from django.contrib import messages
@@ -25,6 +24,7 @@ from django.views.generic import TemplateView
 from . import forms as f
 from . import models as m
 from . import services as svc
+from . import usage_sync
 from .access import OWN, can_edit, is_gl, person_of, scope
 from .templatetags.ui import pct
 
@@ -95,7 +95,7 @@ def project_detail_ctx(request, project):
     return {
         "project": project, "report": report, "received": received,
         "pending": project.contract_amount - received,
-        # 贡献优先额度按项目累计回款计算：已用 = 累计到账在额度内的部分
+        # 优先贡献分配额度按项目累计回款计算：已用 = 累计到账在额度内的部分
         "priority_cap": cap,
         "priority_used": min(received, cap),
         "priority_left": max(Decimal(0), cap - received),
@@ -105,6 +105,7 @@ def project_detail_ctx(request, project):
         "progress": list(project.progress.all()[:50]),
         "roles": project.rule.roles.all(),
         "salaries": project.salaries.all(),
+        "sync_logs": list(project.usage_sync_logs.all()[:10]),
         "can_manage": bool(can_edit(request.user) or (me and project.initiator_id == me.id)),
         "any_locked": any(r["locked"] for r in report["stages"]),
     }
@@ -463,6 +464,8 @@ class ProjectPage(LoginRequiredMixin, View):
             return redirect("project_list")
         if action == "payment":
             return self._payment(request, obj)
+        if action == "sync":
+            return self._sync(request, obj)
         if action == "delete":
             if m.AccountEntry.objects.filter(stage__project=obj).exists():
                 messages.error(request, "项目已有过账记录，不能删除。")
@@ -494,13 +497,25 @@ class ProjectPage(LoginRequiredMixin, View):
         if form.is_valid():
             with transaction.atomic():
                 stage = form.save()
-                # 贡献优先额度按累计回款分配，改某一期到账会影响后面阶段，整体重算
+                # 优先贡献分配额度按累计回款分配，改某一期到账会影响后面阶段，整体重算
                 svc.repost_project(stage.project)
             messages.success(request,
                              f"已登记 {stage.project.code} 第{stage.seq}期回款 "
                              f"{form.cleaned_data['received_amount']:,.2f}，贡献收益已重算")
             return redirect("project_list")
         return self._render(request, form=form, panel="payment", obj=project)
+
+    def _sync(self, request, project):
+        """随量项目：立即向周边系统拉取某期间的应收款（只写计划付款金额）。"""
+        period = (request.POST.get("period") or "").strip() or svc.previous_period(project.usage_cycle)
+        log = usage_sync.sync_project(project, period)
+        if log.result == m.UsageSyncLog.Result.OK:
+            messages.success(request, f"已同步 {project.code} {log.period_key}：{log.message}")
+        elif log.result == m.UsageSyncLog.Result.SKIPPED:
+            messages.info(request, f"{project.code} {log.period_key} 未同步：{log.message}")
+        else:
+            messages.error(request, f"{project.code} {log.period_key} 同步失败：{log.message}")
+        return self._render(request, panel="edit", obj=project)
 
     def _members(self, request, project, action):
         S = m.ProjectAssignment.Status
@@ -564,6 +579,9 @@ class ProjectPage(LoginRequiredMixin, View):
         rule = request.GET.get("rule") or ""
         if rule.isdigit():
             qs = qs.filter(rule_id=int(rule))
+        billing = request.GET.get("billing") or ""
+        if billing in dict(m.Project.BillingMode.choices):
+            qs = qs.filter(billing_mode=billing)
         rows = []
         for project in qs:
             stages = list(project.stages.all())
@@ -577,13 +595,18 @@ class ProjectPage(LoginRequiredMixin, View):
                    {"name": "q", "label": "项目编号或名称", "type": "text", "value": q},
                    {"name": "rule", "label": "业务类型", "type": "select", "value": rule,
                     "options": [(str(r.pk), r.name) for r in m.Rule.objects.order_by("name")]},
+                   {"name": "billing", "label": "项目", "type": "select", "value": billing,
+                    "options": [(m.Project.BillingMode.FIXED, "固定项目"),
+                                (m.Project.BillingMode.USAGE, "随量项目")]},
                ]}
         if panel in ("new", "edit"):
             if form is None:
                 form = f.ProjectForm(instance=obj)
                 formsets = [("付款阶段", f.StageFormSet(instance=obj or m.Project(), prefix="stages"))]
             ctx.update(form=form, formsets=formsets or [],
-                       hint="阶段填写到账日期和金额后，保存即自动计算并记入贡献人账户；修改后再保存会追加差额。"
+                       sync_default_period=svc.previous_period(obj.usage_cycle) if obj else "",
+                       hint="项目编号由系统自动生成（P001 起顺延），阶段序号按行顺序自动编号，不需要填写。"
+                            "阶段填写到账日期和金额后，保存即自动计算并记入贡献人账户；修改后再保存会追加差额。"
                             "项目成员在本页的“成员”面板里增减。")
         elif panel == "members" and obj is not None:
             S = m.ProjectAssignment.Status
@@ -877,21 +900,17 @@ class MyAccount(LoginRequiredMixin, View):
 
 
 class SettingPage(LoginRequiredMixin, View):
-    """系统参数：常规参数、邮件设置、发送测试邮件、计量回传接口，都在本页内联提交。"""
+    """系统参数：常规参数、邮件设置、发送测试邮件，都在本页内联提交。"""
 
     template_name = "core/settings.html"
 
-    def get(self, request, form=None, email_form=None, usage_form=None, new_key=None):
+    def get(self, request, form=None, email_form=None):
         _require_gl(request)
         o = m.SystemSetting.get()
         return render(request, self.template_name, {
             "title": "系统参数",
             "form": form or f.SystemSettingForm(instance=o),
             "email_form": email_form or f.EmailSettingForm(instance=o),
-            "usage_form": usage_form or f.UsageApiSettingForm(instance=o),
-            "usage_key_set": bool(o.usage_api_key_enc),
-            "usage_logs": m.UsageApiLog.objects.select_related("project")[:20],
-            "new_key": new_key,
             "hint": (f"提高缴费基数时，超额部分个人承担：社保 {o.social_self_rate}，公积金 {o.fund_self_rate}"
                      "（= 公司比例 + 个人比例）。"),
         })
@@ -900,22 +919,6 @@ class SettingPage(LoginRequiredMixin, View):
         _require_gl(request)
         o = m.SystemSetting.get()
         action = request.POST.get("action") or "general"
-        if action == "usage_api":
-            usage_form = f.UsageApiSettingForm(request.POST, instance=o)
-            if not usage_form.is_valid():
-                return self.get(request, usage_form=usage_form)
-            new_key = None
-            with transaction.atomic():
-                obj = usage_form.save(commit=False)
-                if usage_form.cleaned_data.get("regenerate_key") or not obj.usage_api_key_enc:
-                    new_key = secrets.token_urlsafe(32)
-                    obj.usage_api_key = new_key
-                obj.save()
-            if new_key:
-                messages.success(request, "已生成计量接口密钥，明文只显示这一次，请立刻复制给外部系统")
-                return self.get(request, new_key=new_key)
-            messages.success(request, "已保存计量接口设置")
-            return redirect("settings")
         if action == "email":
             email_form = f.EmailSettingForm(request.POST, instance=o)
             if email_form.is_valid():

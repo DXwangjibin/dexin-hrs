@@ -53,14 +53,16 @@ class ParticipateTest(TestCase):
         self.client.force_login(self.zs_u)
         r = self.client.post(reverse("my_account"), {
             "action": "initiate",
-            "code": "P100", "name": "新项目", "rule": rule.pk, "contract_amount": "60000",
+            "name": "新项目", "rule": rule.pk, "contract_amount": "60000",
             "intermediary_fee": "0", "sign_date": "",
             "stages-TOTAL_FORMS": "1", "stages-INITIAL_FORMS": "0",
-            "stages-0-seq": "1", "stages-0-name": "首付款", "stages-0-planned_amount": "60000",
+            "stages-0-name": "首付款", "stages-0-planned_amount": "60000",
             "stages-0-planned_date": "",
         })
         self.assertRedirects(r, reverse("my_account"))
-        p = Project.objects.get(code="P100")
+        p = Project.objects.get(name="新项目")
+        self.assertEqual(p.code, "P003")  # 样例已占 P001/P002，编号由系统自动顺延
+        self.assertEqual([s.seq for s in p.stages.all()], [1])  # 阶段序号自动编号
         self.assertEqual(p.initiator, self.zs)
         self.assertEqual(p.status, Project.Status.PENDING)
         self.assertEqual(p.stages.count(), 1)
@@ -80,14 +82,14 @@ class ParticipateTest(TestCase):
         self.client.force_login(self.zs_u)
         r = self.client.post(reverse("my_account"), {
             "action": "initiate",
-            "code": "P101", "name": "金额不符", "rule": rule.pk, "contract_amount": "60000",
+            "name": "金额不符", "rule": rule.pk, "contract_amount": "60000",
             "intermediary_fee": "0", "sign_date": "",
             "stages-TOTAL_FORMS": "1", "stages-INITIAL_FORMS": "0",
-            "stages-0-seq": "1", "stages-0-name": "首付款", "stages-0-planned_amount": "50000",
+            "stages-0-name": "首付款", "stages-0-planned_amount": "50000",
             "stages-0-planned_date": "",
         })
         self.assertContains(r, "应等于合同额")
-        self.assertFalse(Project.objects.filter(code="P101").exists())
+        self.assertFalse(Project.objects.filter(name="金额不符").exists())
 
     def test_claim_confirmed_then_allocated(self):
         rule = Rule.objects.get(name="软件研发")

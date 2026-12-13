@@ -1,13 +1,15 @@
-"""随量收费项目与「贡献优先额度」的测试。
+"""随量收费项目与「优先贡献分配额度」的测试。
 
 额度口径：项目级累计回款先到先得；额度内回款全部归贡献收益（不扣人员工资），
 超出部分回归贡献收益与分红收益的比例机制；额度内未认领的角色金额暂挂，不进股东池。
 """
 import datetime as dt
-import json
 from decimal import Decimal as D
+from io import StringIO
+from unittest import mock
 
 from django.contrib.auth.models import Group, User
+from django.core.management import call_command
 from django.db.models import Sum
 from django.test import TestCase
 from django.urls import reverse
@@ -15,6 +17,7 @@ from django.urls import reverse
 from . import forms as f
 from . import models as m
 from . import services as svc
+from . import usage_sync
 
 
 def _contrib(stage, partner):
@@ -148,12 +151,12 @@ class UsageProjectFormTest(TestCase):
 
     def _post(self, **over):
         data = {
-            "action": "save", "code": "U001", "name": "随量项目", "rule": self.dev.pk,
+            "action": "save", "name": "随量项目", "rule": self.dev.pk,
             "contract_amount": "100000", "intermediary_fee": "0", "sign_date": "",
             "billing_mode": "usage", "usage_cycle": "month", "contribution_priority_amount": "50000",
             "stages-TOTAL_FORMS": "1", "stages-INITIAL_FORMS": "0",
             "stages-MIN_NUM_FORMS": "0", "stages-MAX_NUM_FORMS": "1000",
-            "stages-0-seq": "1", "stages-0-name": "", "stages-0-planned_amount": "0",
+            "stages-0-name": "", "stages-0-planned_amount": "0",
             "stages-0-planned_date": "", "stages-0-received_amount": "0", "stages-0-received_date": "",
         }
         data.update(over)
@@ -162,17 +165,18 @@ class UsageProjectFormTest(TestCase):
     def test_usage_project_skips_planned_total_check(self):
         """随量项目不要求各阶段计划金额合计等于合同额。"""
         self._post()
-        p = m.Project.objects.get(code="U001")
+        p = m.Project.objects.get(name="随量项目")
+        self.assertEqual(p.code, "P001")  # 项目编号由系统自动生成
         self.assertEqual(p.billing_mode, "usage")
         self.assertEqual(p.contribution_priority_amount, D("50000"))
 
     def test_fixed_project_still_requires_planned_total(self):
         self._post(billing_mode="fixed")
-        self.assertFalse(m.Project.objects.filter(code="U001").exists())
+        self.assertFalse(m.Project.objects.exists())
 
     def test_usage_project_requires_contract_estimate(self):
         self._post(contract_amount="0")
-        self.assertFalse(m.Project.objects.filter(code="U001").exists())
+        self.assertFalse(m.Project.objects.exists())
 
     def test_missing_cap_field_keeps_existing_cap(self):
         """老页面/脚本提交不带额度字段时，不能悄悄把额度清零。"""
@@ -201,126 +205,230 @@ class UsageProjectFormTest(TestCase):
         self.assertFalse(form.is_valid())
         self.assertIn("超过合同额", str(form.errors))
 
+    def _usage_form(self, **over):
+        data = {"code": "U005", "name": "随量项目", "rule": self.dev.pk, "contract_amount": "100000",
+                "intermediary_fee": "0", "sign_date": "", "billing_mode": "usage", "usage_cycle": "month"}
+        data.update(over)
+        return f.ProjectForm(data)
 
-class UsageApiTest(TestCase):
+    def test_url_must_be_http(self):
+        form = self._usage_form(usage_api_url="ftp://ext/usage", usage_rate="0.02")
+        self.assertFalse(form.is_valid())
+        self.assertIn("http", str(form.errors))
+
+    def test_url_requires_rate(self):
+        form = self._usage_form(usage_api_url="https://ext/usage", usage_rate="")
+        self.assertFalse(form.is_valid())
+        self.assertIn("随量比例", str(form.errors))
+
+    def test_manual_only_project_needs_no_url(self):
+        """接口未连通时可以只做手工补录：不填接口地址也能保存。"""
+        form = self._usage_form()
+        self.assertTrue(form.is_valid(), form.errors)
+        self.assertEqual(form.save().usage_amount_path, "business_amount")
+
+    def test_token_encrypted_and_kept_when_blank(self):
+        p = m.Project.objects.create(code="U006", name="随量项目", rule=self.dev, contract_amount=D("100000"),
+                                     billing_mode="usage", usage_api_url="https://ext/usage", usage_rate=D("0.02"))
+        p.usage_api_token = "secret"
+        p.save()
+        self.assertNotIn("secret", p.usage_api_token_enc)  # 落库是密文
+        form = f.ProjectForm({"code": "U006", "name": "随量项目", "rule": self.dev.pk,
+                              "contract_amount": "100000", "intermediary_fee": "0", "sign_date": "",
+                              "billing_mode": "usage"}, instance=p)
+        self.assertTrue(form.is_valid(), form.errors)
+        self.assertEqual(form.save().usage_api_token, "secret")  # 留空表示不修改
+        form = f.ProjectForm({"code": "U006", "name": "随量项目", "rule": self.dev.pk,
+                              "contract_amount": "100000", "intermediary_fee": "0", "sign_date": "",
+                              "billing_mode": "usage", "clear_usage_token": "on"}, instance=p)
+        self.assertTrue(form.is_valid(), form.errors)
+        self.assertEqual(form.save().usage_api_token, "")  # 勾选清除
+
+
+class UsageSyncTest(TestCase):
+    """向周边系统拉取应收款：只写计划侧，手工优先，永不覆盖。"""
+
     def setUp(self):
         self.dev = m.Rule.objects.get(name="软件研发")
-        self.project = m.Project.objects.create(code="U001", name="随量项目", rule=self.dev,
-                                                contract_amount=D("1000000"),
-                                                billing_mode="usage", usage_cycle="month")
-        cfg = m.SystemSetting.get()
-        cfg.usage_api_enabled = True
-        cfg.usage_api_key = "secret-key"
-        cfg.save()
-        self.url = reverse("api_usage")
+        self.project = m.Project.objects.create(
+            code="U001", name="随量项目", rule=self.dev, contract_amount=D("1000000"),
+            billing_mode="usage", usage_cycle="month", usage_api_url="https://ext.example.com/usage",
+            usage_rate=D("0.02"), usage_amount_path="business_amount", usage_sync_enabled=True)
 
-    def _post(self, payload, key="secret-key"):
-        return self.client.post(self.url, data=json.dumps(payload), content_type="application/json",
-                                HTTP_X_API_KEY=key)
+    def _patch_request(self, body='{"business_amount": 1000000}', status=200, error=None):
+        """替换底层 HTTP 请求，返回记录调用参数的字典。"""
+        calls = {}
 
-    def test_business_amount_and_rate(self):
-        r = self._post({"project_code": "U001", "period": "2026-01",
-                        "business_amount": "1000000", "rate": "0.02"})
-        self.assertEqual(r.status_code, 201)
+        def _request(url, headers):
+            calls["url"], calls["headers"] = url, headers
+            if error is not None:
+                raise usage_sync.SyncError(error)
+            return status, body, 12
+
+        patcher = mock.patch.object(usage_sync, "_request", new=_request)
+        patcher.start()
+        self.addCleanup(patcher.stop)
+        return calls
+
+    def test_pull_creates_stage_with_rate(self):
+        calls = self._patch_request()
+        log = usage_sync.sync_project(self.project, "2026-01")
         stage = m.PaymentStage.objects.get(project=self.project, period_key="2026-01")
-        self.assertEqual(stage.planned_amount, D("20000.00"))
-        self.assertEqual(stage.planned_date, dt.date(2026, 1, 31))  # 缺省取期间最后一天
-        self.assertEqual(stage.source, m.PaymentStage.Source.API)
+        self.assertEqual(log.result, m.UsageSyncLog.Result.OK)
+        self.assertEqual(stage.planned_amount, D("20000.00"))  # 100 万 × 2%
+        self.assertEqual(stage.planned_date, dt.date(2026, 1, 31))
+        self.assertEqual(stage.name, "2026-01")
+        self.assertEqual(stage.source, m.PaymentStage.Source.PULL)
         self.assertEqual((stage.business_amount, stage.rate), (D("1000000"), D("0.02")))
-        self.assertTrue(m.UsageApiLog.objects.filter(result="ok", project=self.project).exists())
+        self.assertIn("project_code=U001", calls["url"])
+        self.assertIn("period=2026-01", calls["url"])
+        self.assertIsNotNone(self.project.usage_last_sync_at)
 
-    def test_direct_planned_amount(self):
-        r = self._post({"project_code": "U001", "period": "2026-02", "planned_amount": "12345.67"})
-        self.assertEqual(r.status_code, 201)
-        self.assertEqual(m.PaymentStage.objects.get(period_key="2026-02").planned_amount, D("12345.67"))
-
-    def test_planned_amount_wins_over_business_amount(self):
-        self._post({"project_code": "U001", "period": "2026-03", "planned_amount": "100",
-                    "business_amount": "1000000", "rate": "0.02"})
-        stage = m.PaymentStage.objects.get(period_key="2026-03")
-        self.assertEqual(stage.planned_amount, D("100"))
-        self.assertEqual(stage.business_amount, D("1000000"))  # 流水和费率仅留痕
-
-    def test_same_period_updates_instead_of_creating(self):
-        self._post({"project_code": "U001", "period": "2026-01", "planned_amount": "100"})
-        r = self._post({"project_code": "U001", "period": "2026-01", "planned_amount": "200"})
-        self.assertEqual(r.status_code, 200)
-        self.assertFalse(r.json()["created"])
+    def test_pull_updates_same_period(self):
+        self._patch_request()
+        usage_sync.sync_project(self.project, "2026-01")
+        self._patch_request(body='{"business_amount": 500000}')
+        usage_sync.sync_project(self.project, "2026-01")
         self.assertEqual(m.PaymentStage.objects.filter(project=self.project).count(), 1)
-        self.assertEqual(m.PaymentStage.objects.get(period_key="2026-01").planned_amount, D("200"))
+        self.assertEqual(m.PaymentStage.objects.get(period_key="2026-01").planned_amount, D("10000.00"))
 
-    def test_quarter_cycle(self):
-        self.project.usage_cycle = "quarter"
+    def test_field_path_mapping(self):
+        self.project.usage_amount_path = "data.business_amount"
         self.project.save()
-        self.assertEqual(self._post({"project_code": "U001", "period": "2026-Q1",
-                                     "planned_amount": "100"}).status_code, 201)
-        self.assertEqual(m.PaymentStage.objects.get(period_key="2026-Q1").planned_date, dt.date(2026, 3, 31))
-        self.assertEqual(self._post({"project_code": "U001", "period": "2026-01",
-                                     "planned_amount": "100"}).status_code, 400)
+        self._patch_request(body='{"code": 0, "data": {"business_amount": "1000000"}}')
+        usage_sync.sync_project(self.project, "2026-01")
+        self.assertEqual(m.PaymentStage.objects.get(period_key="2026-01").planned_amount, D("20000.00"))
 
-    def test_quarter_q4_crosses_year(self):
-        self.project.usage_cycle = "quarter"
+    def test_auth_headers(self):
+        self.project.usage_api_auth = m.Project.UsageAuth.API_KEY
+        self.project.usage_api_token = "secret"
         self.project.save()
-        r = self._post({"project_code": "U001", "period": "2026-Q4", "planned_amount": "100"})
-        self.assertEqual(r.status_code, 201)
-        self.assertEqual(m.PaymentStage.objects.get(period_key="2026-Q4").planned_date, dt.date(2026, 12, 31))
+        calls = self._patch_request()
+        usage_sync.sync_project(self.project, "2026-01")
+        self.assertEqual(calls["headers"].get("X-API-Key"), "secret")
 
-    def test_api_never_posts_income(self):
-        """接口只写计划侧，不产生任何收益流水。"""
-        self._post({"project_code": "U001", "period": "2026-01", "business_amount": "1000000", "rate": "0.02"})
-        self.assertFalse(m.AccountEntry.objects.exists())
+        self.project.usage_api_auth = m.Project.UsageAuth.BEARER
+        self.project.save()
+        calls = self._patch_request()
+        usage_sync.sync_project(self.project, "2026-02")
+        self.assertEqual(calls["headers"].get("Authorization"), "Bearer secret")
 
-    def test_update_without_metering_clears_trace(self):
-        """覆盖时未传流水/费率，会清空原留痕（避免留下与新金额对不上的旧依据）。"""
-        self._post({"project_code": "U001", "period": "2026-01", "business_amount": "1000000", "rate": "0.02"})
-        self._post({"project_code": "U001", "period": "2026-01", "planned_amount": "18000"})
+    def test_manual_stage_is_never_overwritten(self):
+        """手工补录优先：拉取跳过该期间，不改任何数据。"""
+        m.PaymentStage.objects.create(project=self.project, seq=1, period_key="2026-01",
+                                      planned_amount=D("12345"), source=m.PaymentStage.Source.MANUAL)
+        log = usage_sync.sync_project(self.project, "2026-01")
         stage = m.PaymentStage.objects.get(period_key="2026-01")
-        self.assertEqual(stage.planned_amount, D("18000"))
-        self.assertIsNone(stage.business_amount)
-        self.assertIsNone(stage.rate)
+        self.assertEqual(log.result, m.UsageSyncLog.Result.SKIPPED)
+        self.assertEqual((stage.planned_amount, stage.source), (D("12345"), m.PaymentStage.Source.MANUAL))
 
-    def test_rejects_bad_key_and_disabled(self):
-        payload = {"project_code": "U001", "period": "2026-01", "planned_amount": "100"}
-        self.assertEqual(self._post(payload, key="wrong").status_code, 403)
-        cfg = m.SystemSetting.get()
-        cfg.usage_api_enabled = False
-        cfg.save()
-        self.assertEqual(self._post(payload).status_code, 403)
-        self.assertEqual(m.PaymentStage.objects.count(), 0)
-
-    def test_rejects_non_usage_project_and_unknown_project(self):
-        m.Project.objects.create(code="F001", name="固定项目", rule=self.dev, contract_amount=D("100"))
-        self.assertEqual(self._post({"project_code": "F001", "period": "2026-01",
-                                     "planned_amount": "100"}).status_code, 400)
-        self.assertEqual(self._post({"project_code": "NOPE", "period": "2026-01",
-                                     "planned_amount": "100"}).status_code, 404)
-
-    def test_rejects_period_with_received(self):
+    def test_received_period_is_skipped(self):
         m.PaymentStage.objects.create(project=self.project, seq=1, period_key="2026-01",
                                       planned_amount=D("100"), received_amount=D("100"),
                                       received_date=dt.date(2026, 2, 1))
-        r = self._post({"project_code": "U001", "period": "2026-01", "planned_amount": "200"})
-        self.assertEqual(r.status_code, 409)
+        log = usage_sync.sync_project(self.project, "2026-01")
+        self.assertEqual(log.result, m.UsageSyncLog.Result.SKIPPED)
         self.assertEqual(m.PaymentStage.objects.get(period_key="2026-01").planned_amount, D("100"))
 
-    def test_rejects_invalid_payloads(self):
-        for payload in (
-            {"project_code": "U001", "period": "2026-01"},  # 缺金额
-            {"project_code": "U001", "period": "2026-01", "planned_amount": "-1"},
-            {"project_code": "U001", "period": "2026-01", "planned_amount": "1.234"},
-            {"project_code": "U001", "period": "2026-01", "business_amount": "100", "rate": "2"},
-            {"project_code": "U001", "period": "2026-13", "planned_amount": "100"},
-            {"project_code": "U001", "period": "2026-01", "planned_amount": "100",
-             "planned_date": "2026/02/01"},
-        ):
-            self.assertEqual(self._post(payload).status_code, 400, payload)
-        self.assertEqual(m.PaymentStage.objects.count(), 0)
-        self.assertEqual(self.client.get(self.url).status_code, 405)
+    def test_settled_quarter_is_skipped(self):
+        m.DividendSettlement.objects.create(year=2026, quarter=1, pool=D("0"), expenses=D("0"),
+                                            result=D("0"), distributed=D("0"))
+        log = usage_sync.sync_project(self.project, "2026-01")
+        self.assertEqual(log.result, m.UsageSyncLog.Result.SKIPPED)
+        self.assertFalse(m.PaymentStage.objects.exists())
 
-    def test_failure_is_logged(self):
-        self._post({"project_code": "NOPE", "period": "2026-01", "planned_amount": "100"})
-        log = m.UsageApiLog.objects.first()
-        self.assertEqual((log.result, log.status_code), ("error", 404))
+    def test_pull_never_touches_received_or_income(self):
+        """拉取只写计划侧：不产生收益流水，不改到账金额。"""
+        self._patch_request()
+        usage_sync.sync_project(self.project, "2026-01")
+        stage = m.PaymentStage.objects.get(period_key="2026-01")
+        self.assertFalse(m.AccountEntry.objects.exists())
+        self.assertEqual((stage.received_amount, stage.received_date), (D("0"), None))
+
+    def test_failures_are_logged_and_change_nothing(self):
+        for kwargs in (
+            {"body": "not json"},
+            {"body": '{"amount": 1}'},                      # 字段路径取不到
+            {"body": '{"business_amount": "abc"}'},         # 不是数字
+            {"body": '{"business_amount": -1}'},            # 负数
+            {"status": 500, "body": "{}"},                  # 非 2xx
+            {"error": "请求失败：超时"},                      # 网络错误
+        ):
+            self._patch_request(**kwargs)
+            log = usage_sync.sync_project(self.project, "2026-01")
+            self.assertEqual(log.result, m.UsageSyncLog.Result.ERROR, kwargs)
+        self.assertFalse(m.PaymentStage.objects.exists())
+
+    def test_period_must_match_cycle(self):
+        self._patch_request()
+        log = usage_sync.sync_project(self.project, "2026-Q1")  # 按月项目传季度
+        self.assertEqual(log.result, m.UsageSyncLog.Result.ERROR)
+        self.assertFalse(m.PaymentStage.objects.exists())
+
+    def test_missing_url_is_reported(self):
+        self.project.usage_api_url = ""
+        self.project.save()
+        log = usage_sync.sync_project(self.project, "2026-01")
+        self.assertEqual(log.result, m.UsageSyncLog.Result.ERROR)
+        self.assertIn("接口地址", log.message)
+
+    def test_request_uses_timeout_and_get(self):
+        """真实走一遍 urllib：只允许 http/https，带超时。"""
+        captured = {}
+
+        class _Resp:
+            status = 200
+
+            def read(self):
+                return b'{"business_amount": 1000000}'
+
+            def __enter__(self):
+                return self
+
+            def __exit__(self, *a):
+                return False
+
+        def fake_urlopen(req, timeout=None):
+            captured["url"], captured["timeout"] = req.full_url, timeout
+            return _Resp()
+
+        with mock.patch.object(usage_sync.urllib.request, "urlopen", new=fake_urlopen):
+            result = usage_sync.fetch_usage(self.project, "2026-01")
+        self.assertEqual(result.amount, D("1000000"))
+        self.assertEqual(captured["timeout"], usage_sync.TIMEOUT)
+
+    def test_scheduled_syncs_only_enabled_projects(self):
+        other = m.Project.objects.create(code="U002", name="不参与定时", rule=self.dev,
+                                         contract_amount=D("100000"), billing_mode="usage",
+                                         usage_api_url="https://ext.example.com/usage", usage_rate=D("0.02"))
+        self._patch_request()
+        logs = usage_sync.sync_enabled_projects(today=dt.date(2026, 3, 15))
+        self.assertEqual([lg.project_id for lg in logs], [self.project.pk])
+        self.assertEqual(logs[0].period_key, "2026-02")  # 上一自然月
+        self.assertFalse(m.PaymentStage.objects.filter(project=other).exists())
+
+    def test_command_scheduled(self):
+        self._patch_request()
+        out = StringIO()
+        call_command("sync_usage", "--scheduled", stdout=out)
+        self.assertIn("共处理 1 个项目", out.getvalue())
+        self.assertTrue(m.PaymentStage.objects.filter(period_key=svc.previous_period("month")).exists())
+
+    def test_manual_edit_turns_pulled_stage_into_manual(self):
+        """人工改过的阶段自动变成手工维护，之后不再被拉取覆盖。"""
+        self._patch_request()
+        usage_sync.sync_project(self.project, "2026-01")
+        stage = m.PaymentStage.objects.get(period_key="2026-01")
+        form = f.StageForm({"seq": stage.seq, "name": stage.name, "planned_amount": "999",
+                            "planned_date": "", "received_amount": "0", "received_date": "",
+                            "period_key": stage.period_key}, instance=stage)
+        self.assertTrue(form.is_valid(), form.errors)
+        form.save()
+        stage.refresh_from_db()
+        self.assertEqual(stage.source, m.PaymentStage.Source.MANUAL)
+        log = usage_sync.sync_project(self.project, "2026-01")
+        self.assertEqual(log.result, m.UsageSyncLog.Result.SKIPPED)
+        self.assertEqual(m.PaymentStage.objects.get(period_key="2026-01").planned_amount, D("999"))
 
 
 class UsagePageRenderTest(TestCase):
@@ -334,13 +442,15 @@ class UsagePageRenderTest(TestCase):
         zs = m.Partner.objects.create(name="张三", identity="GP", share_ratio=D("0.4"))
         self.project = m.Project.objects.create(code="U001", name="随量项目", rule=dev,
                                                 contract_amount=D("1000000"), billing_mode="usage",
-                                                usage_cycle="month", contribution_priority_amount=D("50000"))
+                                                usage_cycle="month", contribution_priority_amount=D("50000"),
+                                                usage_api_url="https://ext.example.com/usage",
+                                                usage_rate=D("0.02"))
         m.ProjectAssignment.objects.create(project=self.project, role=dev.roles.get(name="销售和回款"),
                                            partner=zs)
         m.PaymentStage.objects.create(project=self.project, seq=1, name="2026-01", period_key="2026-01",
-                                      source="api", planned_amount=D("20000"), business_amount=D("1000000"),
-                                      rate=D("0.02"), received_amount=D("60000"),
-                                      received_date=dt.date(2026, 2, 1))
+                                      source=m.PaymentStage.Source.PULL, planned_amount=D("20000"),
+                                      business_amount=D("1000000"), rate=D("0.02"),
+                                      received_amount=D("60000"), received_date=dt.date(2026, 2, 1))
 
     def test_pages_render(self):
         pk = self.project.pk
@@ -349,12 +459,5 @@ class UsagePageRenderTest(TestCase):
                     reverse("project_list") + f"?panel=edit&pk={pk}", reverse("settings")):
             self.assertEqual(self.client.get(url).status_code, 200, url)
 
-    def test_key_generated_once(self):
-        r = self.client.post(reverse("settings"), {"action": "usage_api", "usage_api_enabled": "on"})
-        self.assertEqual(r.status_code, 200)
-        key = r.context["new_key"]
-        self.assertTrue(key)
-        self.assertEqual(m.SystemSetting.get().usage_api_key, key)
-        r = self.client.post(reverse("settings"), {"action": "usage_api", "usage_api_enabled": "on"})
-        self.assertEqual(r.status_code, 302)  # 不勾选重新生成就不再换密钥
-        self.assertEqual(m.SystemSetting.get().usage_api_key, key)
+    def test_inbound_api_is_gone(self):
+        self.assertEqual(self.client.post("/api/v1/usage/").status_code, 404)

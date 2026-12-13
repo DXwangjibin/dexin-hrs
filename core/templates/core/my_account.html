@@ -18,7 +18,7 @@
   <form method="post">{% csrf_token %}
     <input type="hidden" name="action" value="initiate">
     <div class="card-body">
-      {% include "core/_hint.html" with text="发起后由 GL 审核，审核通过后其他人员才能申请加入；到账金额由 GL 在“项目管理”里登记。" %}
+      {% include "core/_hint.html" with text="项目编号由系统自动生成（P001 起顺延），阶段序号按行顺序自动编号，不需要填写。发起后由 GL 审核，审核通过后其他人员才能申请加入；到账金额由 GL 在“项目管理”里登记。" %}
       {% include "core/_fields.html" with form=init_form %}
     </div>
     <div class="px-3">{% include "core/_formset.html" with label="付款阶段计划" fs=init_fs %}</div>

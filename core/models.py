@@ -2,10 +2,13 @@
 
 金额统一用 Decimal（元，保留 2 位），比例用 Decimal（0.5 表示 50%）。
 """
+import re
 from decimal import Decimal
 
+from django.core.exceptions import ValidationError
 from django.core.validators import MaxValueValidator, MinValueValidator
-from django.db import models
+from django.db import IntegrityError, models, transaction
+from django.db.models import Max
 from django.utils import timezone
 
 MONEY = dict(max_digits=14, decimal_places=2)
@@ -14,6 +17,10 @@ RATIO = dict(max_digits=7, decimal_places=4)
 RATE = dict(RATIO, validators=[MinValueValidator(Decimal("0")), MaxValueValidator(Decimal("1"))])
 NON_NEGATIVE = [MinValueValidator(Decimal("0"))]
 POSITIVE = [MinValueValidator(Decimal("0.01"))]
+
+# 项目编号：P001 ~ P999，系统自动顺延
+PROJECT_CODE_RE = re.compile(r"^P(\d{3})$")
+PROJECT_CODE_MAX = 999
 
 
 class SystemSetting(models.Model):
@@ -44,10 +51,6 @@ class SystemSetting(models.Model):
     statement_cc = models.CharField("对账表抄送", max_length=300, blank=True, help_text="多个用逗号分隔")
     statement_day = models.PositiveSmallIntegerField("每月发送日", default=5)
 
-    # 外部系统计量回传接口（随量收费项目的“计划付款金额”来源）
-    usage_api_enabled = models.BooleanField("启用计量回传接口", default=False)
-    usage_api_key_enc = models.TextField("计量接口密钥（加密）", blank=True, editable=False)
-
     class Meta:
         verbose_name = verbose_name_plural = "系统参数"
 
@@ -62,18 +65,6 @@ class SystemSetting(models.Model):
     def get(cls) -> "SystemSetting":
         obj, _ = cls.objects.get_or_create(pk=1)
         return obj
-
-    @property
-    def usage_api_key(self) -> str:
-        from .crypto import decrypt
-
-        return decrypt(self.usage_api_key_enc)
-
-    @usage_api_key.setter
-    def usage_api_key(self, value: str):
-        from .crypto import encrypt
-
-        self.usage_api_key_enc = encrypt(value) if value else ""
 
     @property
     def smtp_password(self) -> str:
@@ -196,7 +187,15 @@ class Project(models.Model):
         MONTH = "month", "按月"
         QUARTER = "quarter", "按季"
 
-    code = models.CharField("项目编号", max_length=50, unique=True)
+    class UsageAuth(models.TextChoices):
+        NONE = "none", "不认证"
+        API_KEY = "api_key", "X-API-Key"
+        BEARER = "bearer", "Bearer Token"
+
+    code = models.CharField(
+        "项目编号", max_length=50, unique=True, blank=True, editable=False,
+        help_text="系统自动编号（P001 起顺延），保存时自动生成，不接受人工填写"
+    )
     name = models.CharField("项目名称", max_length=200)
     rule = models.ForeignKey(Rule, on_delete=models.PROTECT, verbose_name="业务类型")
     contract_amount = models.DecimalField("合同额", **MONEY, validators=[MinValueValidator(0)])
@@ -209,22 +208,71 @@ class Project(models.Model):
     status = models.CharField("状态", max_length=10, choices=Status.choices, default=Status.ACTIVE)
     billing_mode = models.CharField(
         "收费模式", max_length=10, choices=BillingMode.choices, default=BillingMode.FIXED,
-        help_text="随量计量项目按业务流水比率收费，付款阶段由外部系统按期回传，不预先维护"
+        help_text="随量计量项目按业务流水比率收费，应收款由本系统向周边系统拉取，不预先维护回款阶段"
     )
     usage_cycle = models.CharField(
         "计量周期", max_length=10, choices=UsageCycle.choices, default=UsageCycle.MONTH,
-        help_text="随量计量项目的回传周期：按月或按季"
+        help_text="随量计量项目的拉取周期：按月或按季"
     )
     contribution_priority_amount = models.DecimalField(
-        "贡献优先额度", **MONEY, default=Decimal("0"), validators=NON_NEGATIVE,
+        "优先贡献分配额度", **MONEY, default=Decimal("0"), validators=NON_NEGATIVE,
         help_text="项目级累计回款额度：额度内回款全部归贡献收益（不扣人员工资），超出部分回归比例机制；0 表示不启用"
     )
+
+    # 随量计量项目：对外接口与随量比例（固定合同项目留空）
+    usage_api_url = models.CharField(
+        "周边系统接口地址", max_length=300, blank=True,
+        help_text="本系统按 GET {地址}?project_code={项目编号}&period={期间} 拉取业务流水"
+    )
+    usage_api_auth = models.CharField(
+        "接口认证方式", max_length=10, choices=UsageAuth.choices, default=UsageAuth.NONE
+    )
+    usage_api_token_enc = models.TextField("接口凭据（加密）", blank=True, editable=False)
+    usage_rate = models.DecimalField(
+        "随量比例", **RATE, default=Decimal("0"), help_text="0.02 表示 2%；计划付款金额 = 业务流水 × 比例"
+    )
+    usage_amount_path = models.CharField(
+        "业务流水字段路径", max_length=100, blank=True, default="business_amount",
+        help_text="响应 JSON 里取业务流水的字段路径，点号分隔，如 data.business_amount"
+    )
+    usage_sync_enabled = models.BooleanField(
+        "参与定时拉取", default=False, help_text="勾选后由定时任务按期自动拉取；不勾选只能手动同步或手工补录"
+    )
+    usage_last_sync_at = models.DateTimeField("最近同步时间", null=True, blank=True, editable=False)
+    usage_last_sync_result = models.CharField("最近同步结果", max_length=200, blank=True, editable=False)
 
     class Meta:
         verbose_name = verbose_name_plural = "项目"
 
     def __str__(self):
         return f"{self.code} {self.name}"
+
+    @classmethod
+    def next_code(cls) -> str:
+        """下一个项目编号：P001 起顺延，取现有最大编号 +1；用满 P999 后拒绝新建。"""
+        used = [
+            int(matched.group(1))
+            for code in cls.objects.values_list("code", flat=True)
+            if (matched := PROJECT_CODE_RE.match((code or "").strip()))
+        ]
+        nxt = (max(used) + 1) if used else 1
+        if nxt > PROJECT_CODE_MAX:
+            raise ValidationError("项目编号已用完（P001-P999），请先归档或删除不再使用的项目")
+        return f"P{nxt:03d}"
+
+    def save(self, *args, **kwargs):
+        """项目编号由系统自动生成：P001 起顺延，不接受人工填写。"""
+        if self.code:
+            return super().save(*args, **kwargs)
+        # 并发新建可能撞号：撞唯一约束就重新取号再试
+        for _ in range(5):
+            self.code = self.next_code()
+            try:
+                with transaction.atomic():
+                    return super().save(*args, **kwargs)
+            except IntegrityError:
+                self.code = ""
+        raise ValidationError("项目编号生成冲突，请重试")
 
     @property
     def base_amount(self) -> Decimal:
@@ -233,16 +281,30 @@ class Project(models.Model):
             return self.contract_amount - self.intermediary_fee
         return self.contract_amount
 
+    @property
+    def usage_api_token(self) -> str:
+        from .crypto import decrypt
+
+        return decrypt(self.usage_api_token_enc)
+
+    @usage_api_token.setter
+    def usage_api_token(self, value: str):
+        from .crypto import encrypt
+
+        self.usage_api_token_enc = encrypt(value) if value else ""
+
 
 class PaymentStage(models.Model):
     """项目付款阶段（从表）。实际到账后才参与分配。"""
 
     class Source(models.TextChoices):
         MANUAL = "manual", "手工维护"
-        API = "api", "接口回传"
+        PULL = "pull", "接口拉取"
 
     project = models.ForeignKey(Project, on_delete=models.CASCADE, related_name="stages", verbose_name="项目")
-    seq = models.PositiveSmallIntegerField("阶段序号")
+    seq = models.PositiveSmallIntegerField(
+        "阶段序号", editable=False, help_text="系统按行顺序自动编号（1、2、3…），不接受人工填写"
+    )
     name = models.CharField("阶段名称", max_length=100, blank=True)
     planned_amount = models.DecimalField("计划付款金额", **MONEY, validators=NON_NEGATIVE)
     planned_date = models.DateField("计划付款日期", null=True, blank=True)
@@ -250,11 +312,11 @@ class PaymentStage(models.Model):
     received_date = models.DateField("实际到账日期", null=True, blank=True)
     period_key = models.CharField(
         "计量期间", max_length=16, blank=True, default="", db_index=True,
-        help_text="随量计量项目的期间标识，如 2026-01 或 2026-Q1；手工阶段留空"
+        help_text="随量计量项目的期间标识，如 2026-01 或 2026-Q1；固定合同阶段留空"
     )
     source = models.CharField("来源", max_length=10, choices=Source.choices, default=Source.MANUAL)
     business_amount = models.DecimalField(
-        "业务流水", **MONEY, null=True, blank=True, validators=NON_NEGATIVE, help_text="接口回传的计量依据，仅留痕"
+        "业务流水", **MONEY, null=True, blank=True, validators=NON_NEGATIVE, help_text="从周边系统拉取到的计量依据，仅留痕"
     )
     rate = models.DecimalField("费率", **RATE, null=True, blank=True, help_text="0.02 表示 2%，仅留痕")
 
@@ -266,23 +328,37 @@ class PaymentStage(models.Model):
     def __str__(self):
         return f"{self.project.code}-第{self.seq}期"
 
+    def save(self, *args, **kwargs):
+        """阶段序号由系统自动编号：未指定时取本项目最大序号 +1。"""
+        if self.seq is None:
+            top = PaymentStage.objects.filter(project_id=self.project_id).aggregate(s=Max("seq"))["s"] or 0
+            self.seq = top + 1
+        super().save(*args, **kwargs)
 
-class UsageApiLog(models.Model):
-    """计量回传接口调用记录（成功和失败都记，便于排查与对账）。"""
 
-    created_at = models.DateTimeField("调用时间", auto_now_add=True)
-    source_ip = models.CharField("来源 IP", max_length=64, blank=True)
+class UsageSyncLog(models.Model):
+    """向周边系统拉取计量数据的调用记录（成功、失败、跳过都记，便于排查与对账）。"""
+
+    class Result(models.TextChoices):
+        OK = "ok", "成功"
+        ERROR = "error", "失败"
+        SKIPPED = "skipped", "跳过"
+
+    created_at = models.DateTimeField("同步时间", auto_now_add=True)
     project = models.ForeignKey(
-        Project, null=True, blank=True, on_delete=models.SET_NULL, related_name="usage_logs", verbose_name="项目"
+        Project, null=True, blank=True, on_delete=models.SET_NULL, related_name="usage_sync_logs", verbose_name="项目"
     )
     period_key = models.CharField("计量期间", max_length=16, blank=True)
-    request_body = models.TextField("请求体", blank=True)
-    status_code = models.PositiveSmallIntegerField("状态码", default=200)
-    result = models.CharField("结果", max_length=20, default="ok")
+    target_url = models.CharField("目标地址", max_length=300, blank=True)
+    http_status = models.PositiveSmallIntegerField("HTTP 状态码", null=True, blank=True)
+    elapsed_ms = models.PositiveIntegerField("耗时（毫秒）", null=True, blank=True)
+    request_query = models.CharField("请求参数", max_length=300, blank=True)
+    response_body = models.TextField("响应内容", blank=True)
+    result = models.CharField("结果", max_length=10, choices=Result.choices, default=Result.OK)
     message = models.CharField("说明", max_length=300, blank=True)
 
     class Meta:
-        verbose_name = verbose_name_plural = "计量接口调用记录"
+        verbose_name = verbose_name_plural = "计量拉取记录"
         ordering = ("-created_at", "-id")
 
     def __str__(self):

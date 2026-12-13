@@ -11,6 +11,7 @@
 from __future__ import annotations
 
 import datetime as dt
+import re
 from collections import defaultdict
 from dataclasses import dataclass, field
 from decimal import ROUND_HALF_UP, Decimal
@@ -34,9 +35,39 @@ from .models import (
 CENT = Decimal("0.01")
 ZERO = Decimal("0")
 
+# 随量计量项目的期间格式：按月 YYYY-MM，按季 YYYY-Qn
+MONTH_RE = re.compile(r"^(\d{4})-(0[1-9]|1[0-2])$")
+QUARTER_RE = re.compile(r"^(\d{4})-Q([1-4])$")
+
 
 def q2(x: Decimal) -> Decimal:
     return Decimal(x).quantize(CENT, rounding=ROUND_HALF_UP)
+
+
+def period_pattern(cycle: str):
+    """计量周期对应的期间正则。"""
+    return MONTH_RE if cycle == Project.UsageCycle.MONTH else QUARTER_RE
+
+
+def period_end(period: str) -> dt.date:
+    """期间最后一天（按月取月末，按季取季末，Q4 跨年由 quarter_range 处理）。"""
+    year = int(period[:4])
+    if MONTH_RE.match(period):
+        month = int(period[5:7])
+        ny, nm = (year + 1, 1) if month == 12 else (year, month + 1)
+        return dt.date(ny, nm, 1) - dt.timedelta(days=1)
+    return quarter_range(year, int(period[-1]))[1]
+
+
+def previous_period(cycle: str, today: dt.date | None = None) -> str:
+    """上一个完整期间：按月取上一自然月，按季取上一季度。"""
+    today = today or dt.date.today()
+    if cycle == Project.UsageCycle.MONTH:
+        d = today.replace(day=1) - dt.timedelta(days=1)
+        return f"{d.year}-{d.month:02d}"
+    quarter = (today.month - 1) // 3 + 1
+    year, quarter = (today.year - 1, 4) if quarter == 1 else (today.year, quarter - 1)
+    return f"{year}-Q{quarter}"
 
 
 def split(amount: Decimal, weights: list[tuple[object, Decimal]]) -> list[tuple[object, Decimal]]:
@@ -68,7 +99,7 @@ class RoleShare:
     salary_deduct: Decimal
     net: Decimal
     partners: list[tuple[Partner, Decimal]] = field(default_factory=list)
-    priority: Decimal = ZERO  # 其中来自“贡献优先额度”内的金额（不扣人员工资）
+    priority: Decimal = ZERO  # 其中来自“优先贡献分配额度”内的金额（不扣人员工资）
 
 
 @dataclass
@@ -78,7 +109,7 @@ class StageBreakdown:
     shareholder_pool: Decimal
     roles: list[RoleShare]
     unallocated: Decimal = ZERO  # 无人认领的角色金额（额度外部分），已并入 shareholder_pool
-    within_base: Decimal = ZERO  # 分配基数中落在贡献优先额度内的部分
+    within_base: Decimal = ZERO  # 分配基数中落在优先贡献分配额度内的部分
     beyond_base: Decimal = ZERO  # 分配基数中超出额度、按比例机制分配的部分
     pending_claim: Decimal = ZERO  # 额度内无人认领、暂挂待认领的金额（不进股东池）
 
@@ -97,7 +128,7 @@ def _base_factor(project: Project) -> Decimal:
 def _cap_allocations(project: Project, stages: list[PaymentStage]) -> dict:
     """按到账顺序给每个已到账阶段分配（额度内, 额度外）金额。
 
-    贡献优先额度按项目累计回款先到先得：前面阶段用掉的额度不再重复享受。
+    优先贡献分配额度按项目累计回款先到先得：前面阶段用掉的额度不再重复享受。
     额度为 0（默认）时全部算额度外，与原有比例机制完全一致。
     """
     cap = project.contribution_priority_amount or ZERO

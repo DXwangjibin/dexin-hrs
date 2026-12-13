@@ -68,9 +68,36 @@
 
 {% if priority_cap %}
 <div class="alert alert-info mb-3">
-  贡献优先额度 <b>{{ priority_cap|money }}</b>（按项目累计回款）：已用 <b>{{ priority_used|money }}</b>，剩余 <b>{{ priority_left|money }}</b>。
+  优先贡献分配额度 <b>{{ priority_cap|money }}</b>（按项目累计回款）：已用 <b>{{ priority_used|money }}</b>，剩余 <b>{{ priority_left|money }}</b>。
   额度内回款全部归贡献收益，不扣人员工资；超出额度的部分回归贡献收益与分红收益的比例机制。
   {% if pending_claim_total %}其中 <b>{{ pending_claim_total|money }}</b> 因角色尚未认领而暂挂，认领确认后自动补记。{% endif %}
+</div>
+{% endif %}
+
+{% if p.billing_mode == 'usage' %}
+<div class="card mb-3">
+  <div class="card-header"><h3 class="card-title">周边系统同步</h3>
+    <div class="card-subtitle ms-2">应收款由本系统拉取；回款金额仍在“回款”面板手工登记</div></div>
+  <div class="card-body">
+    {% if p.usage_api_url %}
+    <div class="text-secondary small mb-2">接口地址 <code>{{ p.usage_api_url }}</code> · 随量比例 {{ p.usage_rate|pct }} · 业务流水字段 {{ p.usage_amount_path }}</div>
+    {% else %}
+    <div class="alert alert-warning mb-2">还没有配置周边系统接口地址：只能在“编辑”面板手工补录计划金额。</div>
+    {% endif %}
+    {% if sync_logs %}
+    <div class="table-responsive"><table class="table table-sm card-table mb-0">
+      <thead><tr><th>时间</th><th>期间</th><th>结果</th><th class="num">HTTP</th><th class="num">耗时</th><th>说明</th></tr></thead>
+      <tbody>
+      {% for g in sync_logs %}
+      <tr><td class="text-nowrap">{{ g.created_at|date:"Y-m-d H:i" }}</td><td>{{ g.period_key|default:"-" }}</td>
+        <td>{% if g.result == 'ok' %}<span class="badge bg-green-lt">成功</span>{% elif g.result == 'skipped' %}<span class="badge bg-secondary-lt">跳过</span>{% else %}<span class="badge bg-red-lt">失败</span>{% endif %}</td>
+        <td class="num">{{ g.http_status|default_if_none:"-" }}</td><td class="num">{{ g.elapsed_ms|default_if_none:"-" }} ms</td>
+        <td class="text-secondary small">{{ g.message }}</td></tr>
+      {% endfor %}
+      </tbody>
+    </table></div>
+    {% endif %}
+  </div>
 </div>
 {% endif %}
 

@@ -4,12 +4,55 @@ from decimal import Decimal
 from django import forms
 from django.conf import settings
 from django.core.exceptions import ValidationError
+from django.db import transaction
 from django.db.models import Sum
 from django.forms import inlineformset_factory
 
 from . import models as m
-from .services import quarter_settled
+from .services import MONTH_RE, QUARTER_RE, quarter_settled
 from .templatetags.ui import pct
+
+
+class AutoSeqStageFormSetMixin:
+    """阶段序号由系统按行顺序自动编号（1、2、3…），表单里不再出现该字段。
+
+    保存时先把库里已有阶段整体挪到临时序号，再按提交的行顺序落最终序号，
+    重排或删除中间行都不会撞 (project, seq) 唯一约束。
+    """
+
+    # 重排时临时序号起点，避开 1..n 的正式序号
+    SEQ_TEMP_BASE = 10000
+
+    def _live_forms(self):
+        return [f for f in self.forms if f.cleaned_data and not f.cleaned_data.get("DELETE")]
+
+    def save(self, commit=True):
+        live = self._live_forms()
+        if not commit:
+            for i, form in enumerate(live, start=1):
+                form.instance.seq = i
+            return super().save(commit=False)
+        with transaction.atomic():
+            # 1) 现有阶段整体挪到临时序号，腾出 1..n（项目还没落库时没有存量阶段）
+            if self.instance.pk:
+                existing = list(m.PaymentStage.objects.filter(project=self.instance).order_by("pk"))
+                for i, stage in enumerate(existing, start=1):
+                    m.PaymentStage.objects.filter(pk=stage.pk).update(seq=self.SEQ_TEMP_BASE + i)
+            # 2) 按提交行顺序赋最终序号，交由 formset 落库（新增、修改、删除）
+            for i, form in enumerate(live, start=1):
+                form.instance.seq = i
+            result = super().save(commit=True)
+            # 3) 未改动的行不会被 formset 保存，这里统一按行顺序回写；表单外的残留行顺延
+            ordered = [f.instance.pk for f in live if f.instance.pk]
+            rest = list(
+                m.PaymentStage.objects.filter(project=self.instance)
+                .exclude(pk__in=ordered).order_by("pk").values_list("pk", flat=True)
+            )
+            for i, pk in enumerate(ordered + rest, start=1):
+                m.PaymentStage.objects.filter(pk=pk).update(seq=i)
+            for i, form in enumerate(live, start=1):
+                form.instance.seq = i
+            return result
 
 
 
@@ -104,16 +147,26 @@ RoleFormSet = inlineformset_factory(
 
 
 class ProjectForm(StyledMixin, forms.ModelForm):
+    usage_api_token = forms.CharField(
+        label="接口凭据", required=False, widget=forms.PasswordInput(render_value=False),
+        help_text="加密保存，不回显；留空表示不修改",
+    )
+    clear_usage_token = forms.BooleanField(label="清除已保存的接口凭据", required=False)
+
     class Meta:
         model = m.Project
-        fields = ["code", "name", "rule", "contract_amount", "intermediary_fee", "sign_date",
-                  "billing_mode", "usage_cycle", "contribution_priority_amount"]
+        fields = ["name", "rule", "contract_amount", "intermediary_fee", "sign_date",
+                  "billing_mode", "usage_cycle", "contribution_priority_amount",
+                  "usage_api_url", "usage_api_auth", "usage_rate", "usage_amount_path", "usage_sync_enabled"]
 
     def __init__(self, *args, **kwargs):
         super().__init__(*args, **kwargs)
         # 兼容不带新字段的提交（老页面、脚本、并行会话的测试）：缺失时沿用项目原值
-        for name in ("billing_mode", "usage_cycle", "contribution_priority_amount"):
+        for name in ("billing_mode", "usage_cycle", "contribution_priority_amount",
+                     "usage_api_url", "usage_api_auth", "usage_rate", "usage_amount_path", "usage_sync_enabled"):
             self.fields[name].required = False
+        if self.instance.usage_api_token_enc:
+            self.fields["usage_api_token"].help_text = "已保存（加密，不回显）；留空表示不修改"
 
     def clean(self):
         data = super().clean()
@@ -127,27 +180,45 @@ class ProjectForm(StyledMixin, forms.ModelForm):
                 getattr(self.instance, "contribution_priority_amount", None) or Decimal("0")
             )
         elif data.get("contribution_priority_amount") is None:
-            data["contribution_priority_amount"] = Decimal("0")  # 页面里主动清空 = 关闭优先额度
+            data["contribution_priority_amount"] = Decimal("0")  # 页面里主动清空 = 关闭优先贡献分配额度
+        url = (data.get("usage_api_url") or "").strip()
+        data["usage_api_url"] = url
+        if not data.get("usage_amount_path"):
+            data["usage_amount_path"] = "business_amount"
+        if url and not url.startswith(("http://", "https://")):
+            raise ValidationError("周边系统接口地址必须以 http:// 或 https:// 开头")
+        if url and not data.get("usage_rate"):
+            raise ValidationError("填写了周边系统接口地址，请同时填写随量比例（0.02 表示 2%）")
         if data.get("intermediary_fee") and data.get("contract_amount") is not None:
             if data["intermediary_fee"] > data["contract_amount"]:
                 raise ValidationError("居间费不能大于合同额")
         if data.get("billing_mode") == m.Project.BillingMode.USAGE and not data.get("contract_amount"):
             raise ValidationError("随量计量项目的合同额请填预估上限（大于 0）：到账合计不能超过它")
-        # 合同额、居间费、业务类型、贡献优先额度都会改变已到账阶段的分配；已结算季度锁定后不能再动
+        # 合同额、居间费、业务类型、优先贡献分配额度都会改变已到账阶段的分配；已结算季度锁定后不能再动
         if self.instance.pk and _in_settled_quarter(_settled_dates(self.instance.stages)) and any(
             data.get(name) != getattr(self.instance, name)
             for name in ("rule", "contract_amount", "intermediary_fee", "contribution_priority_amount")
         ):
             raise ValidationError(
-                f"项目有到账阶段{LOCKED_QUARTER_MSG}（不能修改合同额、居间费、业务类型或贡献优先额度）"
+                f"项目有到账阶段{LOCKED_QUARTER_MSG}（不能修改合同额、居间费、业务类型或优先贡献分配额度）"
             )
         return data
+
+    def save(self, commit=True):
+        obj = super().save(commit=False)
+        if self.cleaned_data.get("clear_usage_token"):
+            obj.usage_api_token = ""
+        elif self.cleaned_data.get("usage_api_token"):
+            obj.usage_api_token = self.cleaned_data["usage_api_token"]
+        if commit:
+            obj.save()
+        return obj
 
 
 class StageForm(StyledMixin, forms.ModelForm):
     class Meta:
         model = m.PaymentStage
-        fields = ["seq", "name", "planned_amount", "planned_date", "received_amount", "received_date"]
+        fields = ["name", "planned_amount", "planned_date", "received_amount", "received_date", "period_key"]
 
     def clean(self):
         data = super().clean()
@@ -157,25 +228,50 @@ class StageForm(StyledMixin, forms.ModelForm):
             raise ValidationError("填写了到账日期，请填写到账金额")
         return data
 
+    def save(self, commit=True):
+        obj = super().save(commit=False)
+        # 人工改过的阶段一律视为手工维护：拉取永远不覆盖手工数据
+        if obj.pk and self.changed_data:
+            obj.source = m.PaymentStage.Source.MANUAL
+        if commit:
+            obj.save()
+        return obj
 
-class BaseStageFormSet(forms.BaseInlineFormSet):
+
+class BaseStageFormSet(AutoSeqStageFormSetMixin, forms.BaseInlineFormSet):
     def clean(self):
         super().clean()
         if any(self.errors):
             return
         live = [f for f in self.forms if f.cleaned_data and not f.cleaned_data.get("DELETE")]
+        # 阶段序号由系统按行顺序编号，报错信息里的“第几期”按提交行顺序算
+        row_no = {id(f): i for i, f in enumerate(live, start=1)}
         for f in self.forms:
             if f.cleaned_data.get("DELETE") and f.instance.pk and f.instance.accountentry_set.exists():
                 raise ValidationError(f"第{f.instance.seq}期已有过账记录，不能删除（可把到账金额改为 0 冲回）。")
         contract = self.instance.contract_amount
         planned = sum((f.cleaned_data["planned_amount"] for f in live), Decimal(0))
-        # 随量计量项目的计划金额由外部系统按期回传，不要求合计等于合同额（合同额只是预估上限）
+        # 随量计量项目的应收款由本系统向周边系统拉取，不要求合计等于合同额（合同额只是预估上限）
         usage = self.instance.billing_mode == m.Project.BillingMode.USAGE
         if contract is not None and live and not usage and planned != contract:
             raise ValidationError(f"各阶段计划金额合计 {planned} 应等于合同额 {contract}")
         received = sum((f.cleaned_data.get("received_amount") or 0 for f in live), Decimal(0))
         if contract is not None and received > contract:
             raise ValidationError(f"到账合计 {received} 超过合同额 {contract}")
+        if usage:
+            # 手工补录要标明期间，拉取据此识别并跳过该期间
+            pattern = MONTH_RE if self.instance.usage_cycle == m.Project.UsageCycle.MONTH else QUARTER_RE
+            want = "YYYY-MM" if self.instance.usage_cycle == m.Project.UsageCycle.MONTH else "YYYY-Qn"
+            seen = {}
+            for f in live:
+                key = (f.cleaned_data.get("period_key") or "").strip().upper()
+                if not key:
+                    continue
+                if not pattern.match(key):
+                    raise ValidationError(f"第{row_no[id(f)]}期的计量期间格式应为 {want}")
+                if key in seen:
+                    raise ValidationError(f"计量期间 {key} 重复（第{seen[key]}期和第{row_no[id(f)]}期）")
+                seen[key] = row_no[id(f)]
         for f in live:
             # 表单校验后 instance 已被新值覆盖，从数据库取原值
             old = m.PaymentStage.objects.filter(pk=f.instance.pk).first() if f.instance.pk else None
@@ -184,7 +280,7 @@ class BaseStageFormSet(forms.BaseInlineFormSet):
                 continue
             dates = {d for d in (old.received_date if old else None, new_date) if d}
             if any(quarter_settled(d) for d in dates):
-                raise ValidationError(f"第{f.cleaned_data['seq']}期到账所在季度已分红结算，请先冲正该季度")
+                raise ValidationError(f"第{row_no[id(f)]}期到账所在季度已分红结算，请先冲正该季度")
 
 
 StageFormSet = inlineformset_factory(m.Project, m.PaymentStage, form=StageForm, formset=BaseStageFormSet, extra=1)
@@ -330,33 +426,27 @@ class EmailSettingForm(forms.ModelForm):
         return obj
 
 
-class UsageApiSettingForm(forms.ModelForm):
-    """计量回传接口：启用开关与密钥生成。密钥加密保存，明文只在生成时显示一次。"""
-
-    regenerate_key = forms.BooleanField(
-        label="重新生成密钥", required=False,
-        help_text="勾选后生成新密钥，旧密钥立即失效；明文只显示一次，请立刻复制给外部系统",
-    )
-
-    class Meta:
-        model = m.SystemSetting
-        fields = ["usage_api_enabled"]
-
-
 # ---------------------------------------------------------------- 参与角色：发起项目
 
 
 class ProjectInitiateForm(StyledMixin, forms.ModelForm):
     """参与角色发起项目：只填基本信息和付款计划，到账由管理角色登记。"""
 
+    usage_api_token = forms.CharField(
+        label="接口凭据", required=False, widget=forms.PasswordInput(render_value=False),
+        help_text="加密保存，不回显；留空表示不填写",
+    )
+
     class Meta:
         model = m.Project
-        fields = ["code", "name", "rule", "contract_amount", "intermediary_fee", "sign_date",
-                  "billing_mode", "usage_cycle", "contribution_priority_amount"]
+        fields = ["name", "rule", "contract_amount", "intermediary_fee", "sign_date",
+                  "billing_mode", "usage_cycle", "contribution_priority_amount",
+                  "usage_api_url", "usage_api_auth", "usage_rate", "usage_amount_path", "usage_sync_enabled"]
 
     def __init__(self, *args, **kwargs):
         super().__init__(*args, **kwargs)
-        for name in ("billing_mode", "usage_cycle", "contribution_priority_amount"):
+        for name in ("billing_mode", "usage_cycle", "contribution_priority_amount",
+                     "usage_api_url", "usage_api_auth", "usage_rate", "usage_amount_path", "usage_sync_enabled"):
             self.fields[name].required = False
 
     def clean(self):
@@ -367,6 +457,14 @@ class ProjectInitiateForm(StyledMixin, forms.ModelForm):
             data["usage_cycle"] = m.Project.UsageCycle.MONTH
         if data.get("contribution_priority_amount") is None:
             data["contribution_priority_amount"] = Decimal("0")
+        url = (data.get("usage_api_url") or "").strip()
+        data["usage_api_url"] = url
+        if not data.get("usage_amount_path"):
+            data["usage_amount_path"] = "business_amount"
+        if url and not url.startswith(("http://", "https://")):
+            raise ValidationError("周边系统接口地址必须以 http:// 或 https:// 开头")
+        if url and not data.get("usage_rate"):
+            raise ValidationError("填写了周边系统接口地址，请同时填写随量比例（0.02 表示 2%）")
         if data.get("intermediary_fee") and data.get("contract_amount") is not None:
             if data["intermediary_fee"] > data["contract_amount"]:
                 raise ValidationError("居间费不能大于合同额")
@@ -374,14 +472,22 @@ class ProjectInitiateForm(StyledMixin, forms.ModelForm):
             raise ValidationError("随量计量项目的合同额请填预估上限（大于 0）：到账合计不能超过它")
         return data
 
+    def save(self, commit=True):
+        obj = super().save(commit=False)
+        if self.cleaned_data.get("usage_api_token"):
+            obj.usage_api_token = self.cleaned_data["usage_api_token"]
+        if commit:
+            obj.save()
+        return obj
+
 
 class StagePlanForm(StyledMixin, forms.ModelForm):
     class Meta:
         model = m.PaymentStage
-        fields = ["seq", "name", "planned_amount", "planned_date"]
+        fields = ["name", "planned_amount", "planned_date"]
 
 
-class BaseStagePlanFormSet(forms.BaseInlineFormSet):
+class BaseStagePlanFormSet(AutoSeqStageFormSetMixin, forms.BaseInlineFormSet):
     def clean(self):
         super().clean()
         if any(self.errors):
@@ -389,7 +495,7 @@ class BaseStagePlanFormSet(forms.BaseInlineFormSet):
         live = [f for f in self.forms if f.cleaned_data and not f.cleaned_data.get("DELETE")]
         contract = self.instance.contract_amount
         planned = sum((f.cleaned_data["planned_amount"] for f in live), Decimal(0))
-        # 随量计量项目的阶段由外部系统按期回传，发起时不需要预先维护计划
+        # 随量计量项目的应收款由本系统拉取，发起时不需要预先维护计划
         if self.instance.billing_mode == m.Project.BillingMode.USAGE:
             return
         if contract is not None and live and planned != contract:
