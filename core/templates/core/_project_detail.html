@@ -146,12 +146,13 @@
 <div class="card mb-3">
   <div class="card-header"><h3 class="card-title">项目分工</h3><div class="card-subtitle ms-2">已确认</div></div>
   <table class="table table-vcenter card-table">
-    <thead><tr><th>角色</th><th>贡献人</th><th class="num">角色内占比</th></tr></thead>
+    <thead><tr><th>角色</th><th>贡献人</th><th class="num">实际占比</th></tr></thead>
     <tbody>
-    {% for a in assignments %}<tr><td>{{ a.role.name }}</td><td>{{ a.partner }}</td><td class="num">{{ a.percent|pct }}</td></tr>
+    {% for r in assignment_rows %}<tr><td>{{ r.assignment.role.name }}</td><td>{{ r.assignment.partner }}</td><td class="num">{{ r.ratio|pct }}</td></tr>
     {% empty %}<tr><td colspan="3" class="empty">未分工</td></tr>{% endfor %}
     </tbody>
   </table>
+  <div class="card-footer text-secondary small">实际占比 = 该贡献人按分配规则分到的金额 ÷ 项目分配基数（按合同额全部回款计算，不扣人员工资）。</div>
 </div>
 {% if salaries %}
 <div class="card">

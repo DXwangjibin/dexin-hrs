@@ -11,22 +11,75 @@
   <form method="post">{% csrf_token %}
     <input type="hidden" name="action" value="save">
     {% if object %}<input type="hidden" name="pk" value="{{ object.pk }}">{% endif %}
+    {# 一、通用字段：固定项目与随量项目都一样 #}
     <div class="card-body">
       {% if hint %}{% include "core/_hint.html" with text=hint %}{% endif %}
-      {% include "core/_fields.html" %}
+      {% if form.non_field_errors %}<div class="alert alert-danger">{% for e in form.non_field_errors %}<div>{{ e }}</div>{% endfor %}</div>{% endif %}
+      <h3 class="card-title mb-3">{% icon 'briefcase' 18 %}基础信息</h3>
+      <div class="row g-3">
+        {% include "core/_field.html" with field=form.name %}
+        {% include "core/_field.html" with field=form.rule %}
+        {% include "core/_field.html" with field=form.billing_mode %}
+        {% include "core/_field.html" with field=form.contract_amount %}
+        {% include "core/_field.html" with field=form.intermediary_fee %}
+        {% include "core/_field.html" with field=form.sign_date %}
+        {% include "core/_field.html" with field=form.contribution_priority_amount %}
+      </div>
+      {% for h in form.hidden_fields %}{{ h }}{% endfor %}
     </div>
-    {% for label, fs in formsets %}{% include "core/_formset.html" with label=label fs=fs %}{% endfor %}
+    {# 二、随量项目专属：计量与周边系统接口（由“收费模式”切换显示） #}
+    <div class="card-body border-top" data-billing="usage">
+      <h3 class="card-title mb-1">{% icon 'refresh' 18 %}随量计量与周边系统接口</h3>
+      <div class="text-secondary small mb-3">
+        应收款由本系统按期向周边系统拉取（计划付款金额 = 业务流水 × 随量比例），<b>回款金额仍在“回款”面板手工登记</b>。
+        该模式下“合同额”是预估上限：到账合计不能超过它。接口未连通时可以先不填接口地址，只在下方“付款阶段”里手工补录。
+      </div>
+      <div class="row g-3">
+        {% include "core/_field.html" with field=form.usage_cycle %}
+        {% include "core/_field.html" with field=form.usage_rate %}
+        {% include "core/_field.html" with field=form.usage_amount_path %}
+        {% include "core/_field.html" with field=form.usage_api_url %}
+        {% include "core/_field.html" with field=form.usage_api_auth %}
+        {% include "core/_field.html" with field=form.usage_api_token %}
+        {% include "core/_field.html" with field=form.clear_usage_token %}
+        {% include "core/_field.html" with field=form.usage_sync_enabled %}
+      </div>
+    </div>
+    {# 三、阶段表：固定项目填阶段明细，随量项目只做手工补录（计量期间列仅随量项目显示） #}
+    {% for label, fs in formsets %}
+    <div class="card mb-3">
+      <div class="card-header">
+        <h3 class="card-title">{% icon 'calendar' 18 %}<span data-billing="fixed">付款阶段明细</span><span data-billing="usage">付款阶段（手工补录）</span></h3>
+        <div class="card-subtitle ms-2" data-billing="fixed">各阶段计划金额合计必须等于合同额</div>
+        <div class="card-subtitle ms-2" data-billing="usage">接口未连通时在这里补录计划金额并填计量期间；手工录入的期间不会被自动拉取覆盖</div>
+        <div class="card-actions"><button type="button" class="btn btn-sm" onclick="addRow('{{ fs.prefix }}')">{% icon 'plus' 16 %}添加一行</button></div>
+      </div>
+      {{ fs.management_form }}
+      {% if fs.non_form_errors %}<div class="alert alert-danger m-3 mb-0">{% for e in fs.non_form_errors %}<div>{{ e }}</div>{% endfor %}</div>{% endif %}
+      <div class="table-responsive">
+      <table class="table card-table table-edit mb-0" data-prefix="{{ fs.prefix }}">
+        <thead><tr>{% for field in fs.empty_form.visible_fields %}<th{% if field.name == 'period_key' %} data-billing="usage"{% endif %}>{{ field.label }}</th>{% endfor %}</tr></thead>
+        <tbody>
+        {% for row in fs %}
+        <tr>
+          {% for field in row.visible_fields %}<td{% if field.name == 'period_key' %} data-billing="usage"{% endif %}>{{ field|bs:"form-control-sm" }}{% if field.errors %}<div class="invalid-feedback d-block">{% for e in field.errors %}{{ e }} {% endfor %}</div>{% endif %}</td>{% endfor %}
+          {% for h in row.hidden_fields %}{{ h }}{% endfor %}
+        </tr>
+        {% if row.non_field_errors %}<tr><td colspan="99"><div class="text-danger small">{% for e in row.non_field_errors %}{{ e }}</div>{% endfor %}</td></tr>{% endif %}
+        {% endfor %}
+        </tbody>
+      </table>
+      </div>
+      <template id="tpl-{{ fs.prefix }}"><tr>{% for field in fs.empty_form.visible_fields %}<td{% if field.name == 'period_key' %} data-billing="usage"{% endif %}>{{ field|bs:"form-control-sm" }}</td>{% endfor %}{% for h in fs.empty_form.hidden_fields %}{{ h }}{% endfor %}</tr></template>
+    </div>
+    {% endfor %}
     <div class="card-body d-flex gap-2 border-top">
       <button class="btn btn-primary">{% icon 'check' 18 %}保存</button>
       <a class="btn" href="{{ request.path }}">取消</a>
     </div>
   </form>
   {% if object and object.billing_mode == 'usage' %}
-  <div class="card-body border-top">
-    <div class="alert alert-info mb-3">
-      随量项目：应收款由本系统按期向周边系统拉取，<b>回款金额仍在本页“回款”面板手工登记</b>。
-      接口未连通时，直接在下方“付款阶段”表里<b>手工补录</b>计划金额并填上计量期间；手工录入的期间不会被自动拉取覆盖。
-    </div>
+  <div class="card-body border-top" data-billing="usage">
     <form method="post" class="d-flex flex-wrap gap-2 align-items-center">{% csrf_token %}
       <input type="hidden" name="action" value="sync"><input type="hidden" name="pk" value="{{ object.pk }}">
       <span class="text-secondary">立即同步期间</span>
@@ -277,4 +330,19 @@
 {% endwith %}{% endfor %}
 {% endif %}
 {% endblock %}
-{% block scripts %}{% if panel == 'new' or panel == 'edit' %}{% include "core/_formset_js.html" %}{% endif %}{% endblock %}
+{% block scripts %}{% if panel == 'new' or panel == 'edit' %}{% include "core/_formset_js.html" %}
+<script>
+(function () {
+  var sel = document.getElementById('id_billing_mode');
+  if (!sel) return;
+  function apply() {
+    // 收费模式决定下半部分的形态：固定项目只填阶段明细，随量项目多一块接口信息
+    var mode = sel.value === 'usage' ? 'usage' : 'fixed';
+    document.querySelectorAll('[data-billing]').forEach(function (el) {
+      el.classList.toggle('d-none', el.getAttribute('data-billing') !== mode);
+    });
+  }
+  sel.addEventListener('change', apply);
+  apply();
+})();
+</script>{% endif %}{% endblock %}

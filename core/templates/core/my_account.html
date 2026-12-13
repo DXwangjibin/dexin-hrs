@@ -17,11 +17,44 @@
     <div class="card-actions"><a class="btn btn-sm" href="{{ request.path }}?tab=projects">关闭</a></div></div>
   <form method="post">{% csrf_token %}
     <input type="hidden" name="action" value="initiate">
+    {# 一、通用字段：固定项目与随量项目都一样 #}
     <div class="card-body">
       {% include "core/_hint.html" with text="项目编号由系统自动生成（P001 起顺延），阶段序号按行顺序自动编号，不需要填写。发起后由 GL 审核，审核通过后其他人员才能申请加入；到账金额由 GL 在“项目管理”里登记。" %}
-      {% include "core/_fields.html" with form=init_form %}
+      {% if init_form.non_field_errors %}<div class="alert alert-danger">{% for e in init_form.non_field_errors %}<div>{{ e }}</div>{% endfor %}</div>{% endif %}
+      <h3 class="card-title mb-3">{% icon 'briefcase' 18 %}基础信息</h3>
+      <div class="row g-3">
+        {% include "core/_field.html" with field=init_form.name %}
+        {% include "core/_field.html" with field=init_form.rule %}
+        {% include "core/_field.html" with field=init_form.billing_mode %}
+        {% include "core/_field.html" with field=init_form.contract_amount %}
+        {% include "core/_field.html" with field=init_form.intermediary_fee %}
+        {% include "core/_field.html" with field=init_form.sign_date %}
+        {% include "core/_field.html" with field=init_form.contribution_priority_amount %}
+      </div>
+      {% for h in init_form.hidden_fields %}{{ h }}{% endfor %}
     </div>
-    <div class="px-3">{% include "core/_formset.html" with label="付款阶段计划" fs=init_fs %}</div>
+    {# 二、随量项目专属：计量与周边系统接口（由“收费模式”切换显示） #}
+    <div class="card-body border-top" data-billing="usage">
+      <h3 class="card-title mb-1">{% icon 'refresh' 18 %}随量计量与周边系统接口</h3>
+      <div class="text-secondary small mb-3">
+        应收款由本系统按期向周边系统拉取（计划付款金额 = 业务流水 × 随量比例），回款金额由 GL 在“项目管理”里登记。
+        该模式下“合同额”是预估上限：到账合计不能超过它。发起时<b>不需要填写付款阶段</b>；接口信息可以先留空，由 GL 审核后在“项目管理”里补全。
+      </div>
+      <div class="row g-3">
+        {% include "core/_field.html" with field=init_form.usage_cycle %}
+        {% include "core/_field.html" with field=init_form.usage_rate %}
+        {% include "core/_field.html" with field=init_form.usage_amount_path %}
+        {% include "core/_field.html" with field=init_form.usage_api_url %}
+        {% include "core/_field.html" with field=init_form.usage_api_auth %}
+        {% include "core/_field.html" with field=init_form.usage_api_token %}
+        {% include "core/_field.html" with field=init_form.usage_sync_enabled %}
+      </div>
+    </div>
+    {# 三、付款阶段计划：只有固定项目要填；随量项目整块隐藏（校验出错时保留显示，便于看到错误） #}
+    <div class="px-3"{% if not init_fs.errors and not init_fs.non_form_errors %} data-billing="fixed"{% endif %}>
+      <div class="text-secondary small mb-2">各阶段计划金额合计必须等于合同额；阶段序号按行顺序自动编号。</div>
+      {% include "core/_formset.html" with label="付款阶段计划" fs=init_fs %}
+    </div>
     <div class="card-footer d-flex gap-2">
       <button class="btn btn-primary">{% icon 'check' 18 %}提交发起</button>
       <a class="btn" href="{{ request.path }}?tab=projects">取消</a>
@@ -349,7 +382,22 @@
 {% endif %}
 {% endblock %}
 {% block scripts %}
-{% if panel == 'initiate' %}{% include "core/_formset_js.html" %}{% endif %}
+{% if panel == 'initiate' %}{% include "core/_formset_js.html" %}
+<script>
+(function () {
+  var sel = document.getElementById('id_billing_mode');
+  if (!sel) return;
+  function apply() {
+    // 收费模式决定下半部分的形态：固定项目填付款阶段计划，随量项目填接口信息
+    var mode = sel.value === 'usage' ? 'usage' : 'fixed';
+    document.querySelectorAll('[data-billing]').forEach(function (el) {
+      el.classList.toggle('d-none', el.getAttribute('data-billing') !== mode);
+    });
+  }
+  sel.addEventListener('change', apply);
+  apply();
+})();
+</script>{% endif %}
 <script>
 // 页签切换时同步地址栏（刷新或分享后停留在同一页签）
 document.querySelectorAll('[data-bs-toggle="tab"][data-tab]').forEach(function (a) {

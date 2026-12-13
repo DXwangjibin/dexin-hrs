@@ -437,6 +437,35 @@ def balance(partner: Partner, until: dt.date | None = None) -> Decimal:
     return q2(qs.aggregate(s=Sum("amount"))["s"] or ZERO)
 
 
+def assignment_shares(project: Project) -> list[dict]:
+    """项目分工的真实占比：每个已确认分工实际分到的金额 ÷ 项目分配基数。
+
+    「角色内占比」只是同一角色内部的拆分权重（两人各 50% 不代表各拿项目的一半），
+    真实占比还要乘上角色比例，并按分配引擎的口径处理：
+    - 优先贡献额度内的部分按角色比例归一化分给各角色；
+    - 同一角色内按角色内占比拆分，合计不足 1 时由已确认成员分满（与 stage_breakdown 一致）。
+
+    按合同额全部回款的预期口径计算、不扣人员工资，因此不随到账进度变化。
+    """
+    base = project.base_amount
+    cap = project.contribution_priority_amount or ZERO
+    within_base = q2(min(project.contract_amount, cap) * _base_factor(project)) if cap > ZERO else ZERO
+    beyond_base = base - within_base
+    role_list = list(project.rule.roles.all().order_by("id"))
+    within_parts = dict((r.id, amt) for r, amt in split(within_base, [(r, r.ratio) for r in role_list]))
+    rows = []
+    for role in role_list:
+        members = list(project.assignments.filter(role=role, status=ProjectAssignment.Status.CONFIRMED)
+                       .select_related("partner").order_by("id"))
+        if not members:
+            continue
+        role_amount = q2(beyond_base * role.ratio) + within_parts.get(role.id, ZERO)
+        for a, amt in split(role_amount, [(a, a.percent) for a in members]):
+            rows.append({"assignment": a, "amount": amt,
+                         "ratio": (amt / base) if base else ZERO})
+    return rows
+
+
 def project_report(project: Project, people: list[Partner] | None = None) -> dict:
     """项目维度：各阶段回款、股东池、各人贡献收益和分红收益参考（股东池按持股折算，未扣固定费用）。
 

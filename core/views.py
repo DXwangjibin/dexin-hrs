@@ -100,6 +100,8 @@ def project_detail_ctx(request, project):
         "priority_used": min(received, cap),
         "priority_left": max(Decimal(0), cap - received),
         "pending_claim_total": sum((r["breakdown"].pending_claim for r in report["stages"]), Decimal(0)),
+        # 项目分工按分配规则算出的真实占比（占分配基数），不再显示容易误解的“角色内占比”
+        "assignment_rows": svc.assignment_shares(project),
         "assignments": project.assignments.filter(status=S.CONFIRMED).select_related("role", "partner"),
         "pending_claims": project.assignments.filter(status=S.PENDING).select_related("role", "partner"),
         "progress": list(project.progress.all()[:50]),
@@ -507,6 +509,9 @@ class ProjectPage(LoginRequiredMixin, View):
 
     def _sync(self, request, project):
         """随量项目：立即向周边系统拉取某期间的应收款（只写计划付款金额）。"""
+        if project.billing_mode != m.Project.BillingMode.USAGE:
+            messages.error(request, "只有随量计量项目才能向周边系统拉取应收款")
+            return self._render(request, panel="edit", obj=project)
         period = (request.POST.get("period") or "").strip() or svc.previous_period(project.usage_cycle)
         log = usage_sync.sync_project(project, period)
         if log.result == m.UsageSyncLog.Result.OK:
