@@ -184,3 +184,6 @@ body { font-feature-settings: "tnum"; color: var(--ink); }
   .bar-chart { gap: .2rem; height: 160px; }
   .bar-label { font-size: .6rem; }
 }
+
+/* 所有表头文字一律居中（覆盖数字列右对齐与报表表头左对齐） */
+.table th, .table th.num, .report-table-plain th { text-align: center !important; }
