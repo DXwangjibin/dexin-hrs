@@ -176,7 +176,7 @@
           <a class="btn btn-sm btn-outline-primary" href="?panel=payment&amp;pk={{ p.pk }}">回款</a>
           <a class="btn btn-sm" href="?panel=members&amp;pk={{ p.pk }}">成员</a>
           <div class="dropdown d-inline-block">
-            <a href="#" class="btn btn-sm" data-bs-toggle="dropdown" data-bs-popper-config='{"strategy":"fixed"}' aria-expanded="false" title="更多操作">{% icon 'dots-vertical' 16 %}</a>
+            <a href="#" class="btn btn-sm btn-action" data-bs-toggle="dropdown" data-bs-popper-config='{"strategy":"fixed"}' aria-expanded="false" title="更多操作">{% icon 'dots-vertical' 16 %}</a>
             <div class="dropdown-menu dropdown-menu-end">
               <a class="dropdown-item" href="?panel=edit&amp;pk={{ p.pk }}">编辑</a>
               <a class="dropdown-item text-danger" href="?panel=delete&amp;pk={{ p.pk }}">删除</a>
