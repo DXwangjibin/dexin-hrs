@@ -1,0 +1,6 @@
+# Shell 脚本必须保持 LF 换行。
+# CRLF 会让 /bin/sh 直接报错失效（2026-12-13 生产实测：set: -: invalid option、
+# umask: 077\r: octal number out of range、管道处 syntax error），cron 里的每日
+# MySQL 备份因此静默不产出。仓库无本文件时 core.autocrlf=true 会把 .sh 检出成 CRLF。
+*.sh text eol=lf
+.gitattributes text eol=lf
