@@ -118,7 +118,11 @@ class Migration(migrations.Migration):
                 'ordering': ('-created_at', '-id'),
             },
         ),
-        migrations.DeleteModel(
-            name='UsageApiLog',
+        # 只在迁移状态里移除模型，不执行 DROP TABLE：云数据库的表回收站会拦截删表
+        # （要求建 __cdb_* 临时表，应用账号无权限），删表会让整条迁移失败、库停在半迁移态。
+        # 遗留的 core_usageapilog 表不再被任何模型引用，不影响业务。
+        migrations.SeparateDatabaseAndState(
+            database_operations=[],
+            state_operations=[migrations.DeleteModel(name='UsageApiLog')],
         ),
     ]
