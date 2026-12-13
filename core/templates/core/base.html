@@ -3,7 +3,7 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
-<title>{% block title %}{{ title|default:"仪表盘" }}{% endblock %} · {{ system_name }}</title>
+<title>{% block title %}{{ title|default:"仪表盘" }}{% endblock %} · {% block title_brand %}{{ system_name }}{% endblock %}</title>
 <link rel="icon" href="{% static 'core/logo.svg' %}" type="image/svg+xml">
 <link rel="stylesheet" href="{% static 'core/vendor/tabler/tabler.min.css' %}">
 <link rel="stylesheet" href="{% static 'core/app.css' %}">
@@ -33,7 +33,7 @@
           {% if can_view_all %}
           <li class="nav-item"><a class="nav-link {% if n == 'home' %}active{% endif %}" href="{% url 'home' %}">{% icon 'layout-dashboard' %}<span class="nav-link-title">收益看板</span></a></li>
           {% endif %}
-          {% if is_gl %}
+          {% if can_edit %}
           <li class="nav-section">日常维护</li>
           <li class="nav-item"><a class="nav-link {% if n == 'project_list' %}active{% endif %}" href="{% url 'project_list' %}">{% icon 'briefcase' %}<span class="nav-link-title">项目与回款</span></a></li>
           <li class="nav-item"><a class="nav-link {% if n == 'expense_list' %}active{% endif %}" href="{% url 'expense_list' %}">{% icon 'receipt' %}<span class="nav-link-title">固定费用</span></a></li>
@@ -46,11 +46,13 @@
           <li class="nav-section">报表</li>
           <li class="nav-item"><a class="nav-link {% if n == 'report_partners' %}active{% endif %}" href="{% url 'report_partners' %}">{% icon 'chart-bar' %}<span class="nav-link-title">人员收益报表</span></a></li>
           <li class="nav-item"><a class="nav-link {% if n == 'report_projects' %}active{% endif %}" href="{% url 'report_projects' %}">{% icon 'report-analytics' %}<span class="nav-link-title">项目收益报表</span></a></li>
+          {% endif %}
+          {% if is_gl %}
           <li class="nav-section">基础设置</li>
           <li class="nav-item"><a class="nav-link {% if n == 'partner_list' %}active{% endif %}" href="{% url 'partner_list' %}">{% icon 'users' %}<span class="nav-link-title">人员与账号</span></a></li>
           <li class="nav-item"><a class="nav-link {% if n == 'rule_list' %}active{% endif %}" href="{% url 'rule_list' %}">{% icon 'scale' %}<span class="nav-link-title">分配规则</span></a></li>
           <li class="nav-item"><a class="nav-link {% if n == 'settings' %}active{% endif %}" href="{% url 'settings' %}">{% icon 'settings' %}<span class="nav-link-title">系统参数</span></a></li>
-          {% elif can_view_all %}
+          {% elif not can_edit and can_view_all %}
           <li class="nav-section">全员查询</li>
           <li class="nav-item"><a class="nav-link {% if n == 'report_partners' %}active{% endif %}" href="{% url 'report_partners' %}">{% icon 'chart-bar' %}<span class="nav-link-title">人员收益报表</span></a></li>
           <li class="nav-item"><a class="nav-link {% if n == 'report_projects' %}active{% endif %}" href="{% url 'report_projects' %}">{% icon 'report-analytics' %}<span class="nav-link-title">项目收益报表</span></a></li>
@@ -62,7 +64,7 @@
         <div class="sidebar-user mt-auto d-none d-lg-flex align-items-center gap-2">
           {% firstof me.name user.get_username as display_name %}
           <span class="avatar avatar-sm bg-primary-lt">{{ display_name|slice:":1"|upper }}</span>
-          <div class="flex-fill">{{ display_name }}<div class="small opacity-50">{% if is_gl %}管理员 · 可维护{% elif can_view_all %}合伙人 · 只读{% else %}仅看本人{% endif %} · <a href="{% url 'password_change' %}" class="text-reset">改密码</a></div></div>
+          <div class="flex-fill">{{ display_name }}{% if me.identity == 'GP' %}<span class="badge bg-blue-lt ms-1">GP</span>{% elif me.identity == 'LP' %}<span class="badge bg-green-lt ms-1">LP</span>{% endif %}<div class="small opacity-50"><a href="{% url 'password_change' %}" class="text-reset">改密码</a></div></div>
           <form method="post" action="{% url 'logout' %}" class="m-0">{% csrf_token %}
             <button class="btn btn-ghost-light btn-icon btn-sm" title="退出">{% icon 'logout' 18 %}</button></form>
         </div>

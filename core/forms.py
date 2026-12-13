@@ -4,10 +4,12 @@ from decimal import Decimal
 from django import forms
 from django.conf import settings
 from django.core.exceptions import ValidationError
+from django.db.models import Sum
 from django.forms import inlineformset_factory
 
 from . import models as m
 from .services import quarter_settled
+from .templatetags.ui import pct
 
 
 
@@ -45,10 +47,29 @@ class PartnerForm(StyledMixin, forms.ModelForm):
         return obj
 
 
+LOCKED_QUARTER_MSG = "所在季度已分红结算，请先到“季度分红”冲正该季度再修改"
+
+
+def _in_settled_quarter(dates) -> bool:
+    return any(quarter_settled(d) for d in dates if d)
+
+
 class RuleForm(forms.ModelForm):
     class Meta:
         model = m.Rule
         fields = ["name", "deduct_intermediary", "shareholder_ratio"]
+
+    def clean(self):
+        data = super().clean()
+        # 规则比例会改变所有使用该规则项目的分配；已结算季度用过的规则不能再改比例
+        if self.instance.pk and _in_settled_quarter(_settled_dates(m.PaymentStage.objects.filter(project__rule=self.instance))) \
+                and {"deduct_intermediary", "shareholder_ratio"} & set(self.changed_data):
+            raise ValidationError(f"该业务类型已被已结算季度的到账使用，不能修改比例（{LOCKED_QUARTER_MSG}）")
+        return data
+
+
+def _settled_dates(qs):
+    return qs.exclude(received_date=None).values_list("received_date", flat=True)
 
 
 class BaseRoleFormSet(forms.BaseInlineFormSet):
@@ -56,6 +77,18 @@ class BaseRoleFormSet(forms.BaseInlineFormSet):
         super().clean()
         if any(self.errors):
             return
+        for f in self.forms:
+            # 被分工或过账记录引用的角色受外键保护，直接删除会抛 ProtectedError；在表单层给出可读提示
+            if f.cleaned_data.get("DELETE") and f.instance.pk and (
+                m.ProjectAssignment.objects.filter(role_id=f.instance.pk).exists()
+                or m.AccountEntry.objects.filter(role_id=f.instance.pk).exists()
+            ):
+                raise ValidationError(
+                    f"角色“{f.instance.name}”已被项目分工或过账记录引用，不能删除；可以不再使用它，或把比例改为 0"
+                )
+        if self.instance.pk and _in_settled_quarter(_settled_dates(m.PaymentStage.objects.filter(project__rule=self.instance))) \
+                and any(f.cleaned_data.get("DELETE") or f.changed_data for f in self.forms if f.cleaned_data):
+            raise ValidationError(f"该业务类型已被已结算季度的到账使用，不能修改角色或比例（{LOCKED_QUARTER_MSG}）")
         total = sum(
             (f.cleaned_data["ratio"] for f in self.forms if f.cleaned_data and not f.cleaned_data.get("DELETE")),
             Decimal(0),
@@ -73,13 +106,41 @@ RoleFormSet = inlineformset_factory(
 class ProjectForm(StyledMixin, forms.ModelForm):
     class Meta:
         model = m.Project
-        fields = ["code", "name", "rule", "contract_amount", "intermediary_fee", "sign_date"]
+        fields = ["code", "name", "rule", "contract_amount", "intermediary_fee", "sign_date",
+                  "billing_mode", "usage_cycle", "contribution_priority_amount"]
+
+    def __init__(self, *args, **kwargs):
+        super().__init__(*args, **kwargs)
+        # 兼容不带新字段的提交（老页面、脚本、并行会话的测试）：缺失时沿用项目原值
+        for name in ("billing_mode", "usage_cycle", "contribution_priority_amount"):
+            self.fields[name].required = False
 
     def clean(self):
         data = super().clean()
+        if not data.get("billing_mode"):
+            data["billing_mode"] = getattr(self.instance, "billing_mode", None) or m.Project.BillingMode.FIXED
+        if not data.get("usage_cycle"):
+            data["usage_cycle"] = getattr(self.instance, "usage_cycle", None) or m.Project.UsageCycle.MONTH
+        if "contribution_priority_amount" not in self.data:
+            # 提交里没有这个字段（老页面、脚本）：沿用项目原值，不能悄悄把额度清零
+            data["contribution_priority_amount"] = (
+                getattr(self.instance, "contribution_priority_amount", None) or Decimal("0")
+            )
+        elif data.get("contribution_priority_amount") is None:
+            data["contribution_priority_amount"] = Decimal("0")  # 页面里主动清空 = 关闭优先额度
         if data.get("intermediary_fee") and data.get("contract_amount") is not None:
             if data["intermediary_fee"] > data["contract_amount"]:
                 raise ValidationError("居间费不能大于合同额")
+        if data.get("billing_mode") == m.Project.BillingMode.USAGE and not data.get("contract_amount"):
+            raise ValidationError("随量计量项目的合同额请填预估上限（大于 0）：到账合计不能超过它")
+        # 合同额、居间费、业务类型、贡献优先额度都会改变已到账阶段的分配；已结算季度锁定后不能再动
+        if self.instance.pk and _in_settled_quarter(_settled_dates(self.instance.stages)) and any(
+            data.get(name) != getattr(self.instance, name)
+            for name in ("rule", "contract_amount", "intermediary_fee", "contribution_priority_amount")
+        ):
+            raise ValidationError(
+                f"项目有到账阶段{LOCKED_QUARTER_MSG}（不能修改合同额、居间费、业务类型或贡献优先额度）"
+            )
         return data
 
 
@@ -108,7 +169,9 @@ class BaseStageFormSet(forms.BaseInlineFormSet):
                 raise ValidationError(f"第{f.instance.seq}期已有过账记录，不能删除（可把到账金额改为 0 冲回）。")
         contract = self.instance.contract_amount
         planned = sum((f.cleaned_data["planned_amount"] for f in live), Decimal(0))
-        if contract is not None and live and planned != contract:
+        # 随量计量项目的计划金额由外部系统按期回传，不要求合计等于合同额（合同额只是预估上限）
+        usage = self.instance.billing_mode == m.Project.BillingMode.USAGE
+        if contract is not None and live and not usage and planned != contract:
             raise ValidationError(f"各阶段计划金额合计 {planned} 应等于合同额 {contract}")
         received = sum((f.cleaned_data.get("received_amount") or 0 for f in live), Decimal(0))
         if contract is not None and received > contract:
@@ -127,6 +190,47 @@ class BaseStageFormSet(forms.BaseInlineFormSet):
 StageFormSet = inlineformset_factory(m.Project, m.PaymentStage, form=StageForm, formset=BaseStageFormSet, extra=1)
 
 
+class PaymentForm(StyledMixin, forms.Form):
+    """快速登记回款：选一个付款阶段，录入本次实际到账金额和日期。"""
+
+    stage = forms.ModelChoiceField(label="付款阶段", queryset=m.PaymentStage.objects.none())
+    received_amount = forms.DecimalField(
+        label="到账金额", max_digits=14, decimal_places=2, min_value=Decimal("0.01")
+    )
+    received_date = forms.DateField(label="到账日期")
+
+    def __init__(self, *args, project=None, **kwargs):
+        super().__init__(*args, **kwargs)
+        if project is not None:
+            self.project = project
+            self.fields["stage"].queryset = project.stages.all()
+            self.fields["stage"].label_from_instance = lambda s: (
+                f"第{s.seq}期{s.name or ''}（计划 {s.planned_amount}，已到账 {s.received_amount}）"
+            )
+            self.initial.setdefault("received_date", dt.date.today())
+
+    def clean(self):
+        data = super().clean()
+        stage, date, amount = data.get("stage"), data.get("received_date"), data.get("received_amount")
+        if stage is not None and date is not None:
+            if quarter_settled(date) or (stage.received_date and quarter_settled(stage.received_date)):
+                raise ValidationError("到账日期所在季度已分红结算，请先到“季度分红”冲正该季度")
+            project = getattr(self, "project", None)
+            if project is not None and amount is not None:
+                others = project.stages.exclude(pk=stage.pk).aggregate(s=Sum("received_amount"))["s"] or Decimal(0)
+                total = others + amount
+                if total > project.contract_amount:
+                    raise ValidationError(f"到账合计 {total} 超过合同额 {project.contract_amount}")
+        return data
+
+    def save(self):
+        stage = self.cleaned_data["stage"]
+        stage.received_amount = self.cleaned_data["received_amount"]
+        stage.received_date = self.cleaned_data["received_date"]
+        stage.save(update_fields=["received_amount", "received_date"])
+        return stage
+
+
 class ProjectMemberForm(forms.Form):
     """项目成员：选角色、人员和角色内占比，用于“成员”页增减成员。"""
 
@@ -140,7 +244,7 @@ class ProjectMemberForm(forms.Form):
         super().__init__(*args, **kwargs)
         if project is not None:
             self.fields["role"].queryset = project.rule.roles.all()
-            self.fields["role"].label_from_instance = lambda r: f"{r.name}（角色比例 {r.ratio}）"
+            self.fields["role"].label_from_instance = lambda r: f"{r.name}（角色比例 {pct(r.ratio)}）"
 
     def clean_percent(self):
         percent = self.cleaned_data["percent"]
@@ -226,6 +330,19 @@ class EmailSettingForm(forms.ModelForm):
         return obj
 
 
+class UsageApiSettingForm(forms.ModelForm):
+    """计量回传接口：启用开关与密钥生成。密钥加密保存，明文只在生成时显示一次。"""
+
+    regenerate_key = forms.BooleanField(
+        label="重新生成密钥", required=False,
+        help_text="勾选后生成新密钥，旧密钥立即失效；明文只显示一次，请立刻复制给外部系统",
+    )
+
+    class Meta:
+        model = m.SystemSetting
+        fields = ["usage_api_enabled"]
+
+
 # ---------------------------------------------------------------- 参与角色：发起项目
 
 
@@ -234,7 +351,28 @@ class ProjectInitiateForm(StyledMixin, forms.ModelForm):
 
     class Meta:
         model = m.Project
-        fields = ["code", "name", "rule", "contract_amount", "intermediary_fee", "sign_date"]
+        fields = ["code", "name", "rule", "contract_amount", "intermediary_fee", "sign_date",
+                  "billing_mode", "usage_cycle", "contribution_priority_amount"]
+
+    def __init__(self, *args, **kwargs):
+        super().__init__(*args, **kwargs)
+        for name in ("billing_mode", "usage_cycle", "contribution_priority_amount"):
+            self.fields[name].required = False
+
+    def clean(self):
+        data = super().clean()
+        if not data.get("billing_mode"):
+            data["billing_mode"] = m.Project.BillingMode.FIXED
+        if not data.get("usage_cycle"):
+            data["usage_cycle"] = m.Project.UsageCycle.MONTH
+        if data.get("contribution_priority_amount") is None:
+            data["contribution_priority_amount"] = Decimal("0")
+        if data.get("intermediary_fee") and data.get("contract_amount") is not None:
+            if data["intermediary_fee"] > data["contract_amount"]:
+                raise ValidationError("居间费不能大于合同额")
+        if data.get("billing_mode") == m.Project.BillingMode.USAGE and not data.get("contract_amount"):
+            raise ValidationError("随量计量项目的合同额请填预估上限（大于 0）：到账合计不能超过它")
+        return data
 
 
 class StagePlanForm(StyledMixin, forms.ModelForm):
@@ -251,6 +389,9 @@ class BaseStagePlanFormSet(forms.BaseInlineFormSet):
         live = [f for f in self.forms if f.cleaned_data and not f.cleaned_data.get("DELETE")]
         contract = self.instance.contract_amount
         planned = sum((f.cleaned_data["planned_amount"] for f in live), Decimal(0))
+        # 随量计量项目的阶段由外部系统按期回传，发起时不需要预先维护计划
+        if self.instance.billing_mode == m.Project.BillingMode.USAGE:
+            return
         if contract is not None and live and planned != contract:
             raise ValidationError(f"各阶段计划金额合计 {planned} 应等于合同额 {contract}")
 

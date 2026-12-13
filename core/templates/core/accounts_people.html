@@ -49,7 +49,7 @@
     <div class="subheader">期间流水</div><div class="h1">{{ detail|length }} <span class="fs-5 text-secondary">笔</span></div></div></div></div>
 </div>
 
-{% if is_gl %}
+{% if can_edit %}
 <div class="row row-cards mb-3">
   <div class="col-lg-6"><form method="post" class="card h-100">{% csrf_token %}
     <input type="hidden" name="person" value="{{ selected.pk }}">
@@ -75,9 +75,9 @@
     <div class="card-subtitle ms-2">进账是贡献收益、分红和调整，出账是社保公积金扣款和各类提取</div>
     {% if selected %}<div class="card-actions"><a class="btn btn-sm" href="{% url 'ledger_export' selected.pk %}?start={{ start|date:'Y-m-d' }}&amp;end={{ end|date:'Y-m-d' }}">{% icon 'file-spreadsheet' 16 %}导出 Excel</a></div>{% endif %}</div>
   <div class="table-responsive"><table class="table table-vcenter card-table">
-    <thead><tr><th>时间</th><th>类型</th><th>备注</th><th class="num">本期入</th><th class="num">本期出</th><th class="num">余额</th>{% if is_gl %}<th class="w-1 col-actions"></th>{% endif %}</tr></thead>
+    <thead><tr><th>时间</th><th>类型</th><th>备注</th><th class="num">本期入</th><th class="num">本期出</th><th class="num">余额</th>{% if can_edit %}<th class="w-1 col-actions"></th>{% endif %}</tr></thead>
     <tbody>
-    <tr class="total-row"><td colspan="5">期初余额</td><td class="num">{{ opening|money }}</td>{% if is_gl %}<td class="col-actions"></td>{% endif %}</tr>
+    <tr class="total-row"><td colspan="5">期初余额</td><td class="num">{{ opening|money }}</td>{% if can_edit %}<td class="col-actions"></td>{% endif %}</tr>
     {% for r in detail %}{% with e=r.entry %}
     <tr><td>{{ e.date|date:"Y-m-d" }}</td>
         <td><span class="badge {% if e.amount < 0 %}bg-orange-lt{% else %}bg-green-lt{% endif %}">{{ e.get_kind_display }}</span></td>
@@ -85,11 +85,11 @@
         <td class="num">{% if r.in %}<span class="amt-pos">+{{ r.in|amount }}</span>{% endif %}</td>
         <td class="num">{% if r.out %}{{ r.out|amount }}{% endif %}</td>
         <td class="num">{{ r.balance|money }}</td>
-        {% if is_gl %}<td class="text-end col-actions"><form method="post" class="m-0" onsubmit="return confirm('确认冲正这笔流水？原流水保留，另追加一笔反向调整。')">{% csrf_token %}
+        {% if can_edit %}<td class="text-end col-actions"><form method="post" class="m-0" onsubmit="return confirm('确认冲正这笔流水？原流水保留，另追加一笔反向调整。')">{% csrf_token %}
           <input type="hidden" name="person" value="{{ selected.pk }}"><input type="hidden" name="action" value="reverse"><input type="hidden" name="entry" value="{{ e.pk }}">
           <button class="btn btn-sm btn-outline-danger">{% icon 'arrow-back-up' 16 %}冲正</button></form></td>{% endif %}</tr>
     {% endwith %}{% empty %}<tr><td colspan="7" class="empty">期间内没有流水</td></tr>{% endfor %}
-    <tr class="total-row"><td colspan="3">本期合计 / 期末余额</td><td class="num">{{ in_total|money }}</td><td class="num">{{ out_total|money }}</td><td class="num">{{ closing|money }}</td>{% if is_gl %}<td class="col-actions"></td>{% endif %}</tr>
+    <tr class="total-row"><td colspan="3">本期合计 / 期末余额</td><td class="num">{{ in_total|money }}</td><td class="num">{{ out_total|money }}</td><td class="num">{{ closing|money }}</td>{% if can_edit %}<td class="col-actions"></td>{% endif %}</tr>
     </tbody>
   </table></div>
   <div class="card-footer text-secondary small">余额 = 上一行余额 + 本期入 − 本期出；负数表示已预支。在上方“人员”里切换查看其他人。流水只增不改，录错可点该行的“冲正”。</div>

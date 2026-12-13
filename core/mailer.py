@@ -1,6 +1,7 @@
 """邮件发送：SMTP 连接（系统参数优先，.env 兜底）和月度收益对账表。"""
 import calendar
 import datetime as dt
+from email.utils import make_msgid, parseaddr
 from io import BytesIO
 
 from django.conf import settings
@@ -11,6 +12,30 @@ from django.utils.html import strip_tags
 from . import excel
 from . import services as svc
 from .models import Partner, StatementLog, SystemSetting
+
+
+def from_domain(from_email: str) -> str:
+    """发件地址的域名，用于生成 Message-ID。
+
+    Django 默认用 socket.getfqdn()（容器里是主机名，如 c4e148fd7504）做 Message-ID 域名，
+    不是真实域名，反垃圾系统会当作可疑特征；这里改成发件人域名。
+    """
+    addr = parseaddr(from_email or "")[1]
+    return addr.rsplit("@", 1)[-1] if "@" in addr else "localhost"
+
+
+def log_mail(to: str, c: dict, message_id: str, sent) -> None:
+    """把每次测试邮件落一行日志，便于在服务端核对收件人与 Message-ID。"""
+    try:
+        path = settings.BASE_DIR / "logs" / "mail.log"
+        path.parent.mkdir(parents=True, exist_ok=True)
+        with path.open("a", encoding="utf-8") as fh:
+            fh.write(
+                f"{dt.datetime.now():%Y-%m-%d %H:%M:%S}\tto={to}\tfrom={c['from_email']}\t"
+                f"host={c['host']}\tsource={c['source']}\tsent={sent}\tmessage_id={message_id}\n"
+            )
+    except Exception:  # noqa: BLE001  日志失败不影响发信
+        pass
 
 
 def smtp_config() -> dict:
@@ -44,14 +69,26 @@ def connection():
     ), c
 
 
-def send_test(to: str) -> None:
+def send_test(to: str) -> dict:
+    """发送测试邮件，返回实际使用的发送方式与结果，页面据此如实提示。
+
+    未配置 SMTP 时沿用 settings.EMAIL_BACKEND（生产为控制台后端），邮件只会打印到
+    服务端日志而不会真正发出，必须让页面显示“未真正发送”，不能再报成功。
+    """
     conn, c = connection()
-    EmailMultiAlternatives(
+    message_id = make_msgid(domain=from_domain(c["from_email"]))
+    msg = EmailMultiAlternatives(
         f"【{settings.SYSTEM_NAME}】测试邮件",
         f"这是一封来自 {settings.COMPANY_NAME} {settings.SYSTEM_NAME} 的测试邮件，"
-        f"SMTP 配置来源：{c['source']}，服务器：{c['host'] or '未配置'}。",
+        f"SMTP 配置来源：{c['source']}，服务器：{c['host'] or '未配置'}。\n\n"
+        f"Message-ID：{message_id}",
         c["from_email"], [to], connection=conn,
-    ).send()
+        headers={"Message-ID": message_id},
+    )
+    sent = msg.send()
+    log_mail(to, c, message_id, sent)
+    return {"sent": sent, "is_smtp": bool(c["host"]), "host": c["host"], "source": c["source"],
+            "message_id": message_id}
 
 
 def month_range(year: int, month: int):

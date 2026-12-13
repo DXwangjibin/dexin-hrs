@@ -4,23 +4,29 @@
 都以内联面板（?panel=…）的形式放在所属页面里，页面之间不再互相跳转。
 """
 import datetime as dt
+import re
+import secrets
 from decimal import Decimal, InvalidOperation
 
 from django.contrib import messages
+from django.contrib.auth import views as auth_views
 from django.contrib.auth.mixins import LoginRequiredMixin
+from django.core.cache import cache
 from django.core.exceptions import PermissionDenied
 from django.db import transaction
-from django.db.models import Q, Sum
+from django.db.models import Q, Sum, ProtectedError
 from django.http import HttpResponseForbidden
 from django.shortcuts import get_object_or_404, redirect, render
 from django.urls import reverse
+from django.utils.http import url_has_allowed_host_and_scheme
 from django.views import View
 from django.views.generic import TemplateView
 
 from . import forms as f
 from . import models as m
 from . import services as svc
-from .access import OWN, is_gl, person_of, scope
+from .access import OWN, can_edit, is_gl, person_of, scope
+from .templatetags.ui import pct
 
 
 # ---------------------------------------------------------------- 通用小工具
@@ -47,15 +53,24 @@ def _int(v, default=None):
 
 
 def _require_gl(request):
-    """只读账号不能新增或修改。"""
+    """基础设置（人员与账号、分配规则、系统参数）仅 admin 可改。"""
     if not is_gl(request.user):
+        raise PermissionDenied
+
+
+def _require_edit(request):
+    """业务数据（项目与回款、固定费用、月度结算、季度分红、账户）：admin 或 GP 可改。"""
+    if not can_edit(request.user):
         raise PermissionDenied
 
 
 def _back(request, default):
     """动作完成后回到发起它的页面，不跳到别的页面。"""
-    nxt = request.POST.get("next") or ""
-    if nxt.startswith("/") and not nxt.startswith("//"):
+    nxt = (request.POST.get("next") or "").strip()
+    # 只接受站内相对地址：拒绝 //host、带协议的地址，以及浏览器会当成 //host 的 /\host；
+    # 含控制字符（如制表符）的地址也一律拒绝
+    if nxt and not any(ord(c) < 32 or c == "\\" for c in nxt) \
+            and url_has_allowed_host_and_scheme(nxt, allowed_hosts=None):
         return nxt
     return reverse(default)
 
@@ -76,15 +91,21 @@ def project_detail_ctx(request, project):
     for row in report["stages"]:
         d = row["stage"].received_date
         row["locked"] = bool(d and (d.year, (d.month - 1) // 3 + 1) in settled)
+    cap = project.contribution_priority_amount or Decimal(0)
     return {
         "project": project, "report": report, "received": received,
         "pending": project.contract_amount - received,
+        # 贡献优先额度按项目累计回款计算：已用 = 累计到账在额度内的部分
+        "priority_cap": cap,
+        "priority_used": min(received, cap),
+        "priority_left": max(Decimal(0), cap - received),
+        "pending_claim_total": sum((r["breakdown"].pending_claim for r in report["stages"]), Decimal(0)),
         "assignments": project.assignments.filter(status=S.CONFIRMED).select_related("role", "partner"),
         "pending_claims": project.assignments.filter(status=S.PENDING).select_related("role", "partner"),
         "progress": list(project.progress.all()[:50]),
         "roles": project.rule.roles.all(),
         "salaries": project.salaries.all(),
-        "can_manage": bool(is_gl(request.user) or (me and project.initiator_id == me.id)),
+        "can_manage": bool(can_edit(request.user) or (me and project.initiator_id == me.id)),
         "any_locked": any(r["locked"] for r in report["stages"]),
     }
 
@@ -183,6 +204,10 @@ class PartnerPage(LoginRequiredMixin, View):
             if not username:
                 messages.error(request, "请填写登录用户名")
                 return
+            if not re.fullmatch(r"[A-Za-z0-9_.@-]{2,30}", username):
+                # 用户名会显示在页面和确认提示里，限定字符集可避免引号等字符破坏页面
+                messages.error(request, "登录用户名只能是 2 到 30 位的字母、数字或 _ . @ -")
+                return
             if User.objects.filter(username=username).exists():
                 messages.error(request, f"用户名 {username} 已被使用")
                 return
@@ -269,7 +294,7 @@ class ExpensePage(LoginRequiredMixin, View):
         return self._render(request)
 
     def post(self, request):
-        _require_gl(request)
+        _require_edit(request)
         action = request.POST.get("action") or "save"
         pk = request.POST.get("pk") or ""
         obj = get_object_or_404(m.FixedExpense, pk=pk) if pk.isdigit() else None
@@ -315,14 +340,14 @@ class ExpensePage(LoginRequiredMixin, View):
             qs = qs.filter(date__gte=start)
         if end:
             qs = qs.filter(date__lte=end)
-        gl = is_gl(request.user)
+        gl = can_edit(request.user)
         rows = []
         for obj in qs.order_by("-date", "-id"):
             rows.append({"obj": obj, "locked": self.lock_reason(obj) if gl else None})
         return rows
 
     def _render(self, request, form=None, panel=None, obj=None):
-        gl = is_gl(request.user)
+        gl = can_edit(request.user)
         panel = panel or request.GET.get("panel") or ""
         pk = request.GET.get("pk") or ""
         if panel == "edit" and pk.isdigit() and obj is None:
@@ -378,12 +403,16 @@ class RulePage(LoginRequiredMixin, View):
             inst = form.save(commit=False)
             fs.instance = inst
             if fs.is_valid():
-                with transaction.atomic():
-                    inst.save()
-                    form.save_m2m()
-                    fs.save()
-                messages.success(request, "已保存")
-                return redirect("rule_list")
+                try:
+                    with transaction.atomic():
+                        inst.save()
+                        form.save_m2m()
+                        fs.save()
+                except ProtectedError:
+                    messages.error(request, "有角色已被项目的分工或过账记录引用，不能删除；可以把它的新比例设为 0")
+                else:
+                    messages.success(request, "已保存")
+                    return redirect("rule_list")
         return self._render(request, form=form, formsets=[("贡献人角色", fs)],
                             panel="edit" if obj else "new", obj=obj)
 
@@ -400,7 +429,7 @@ class RulePage(LoginRequiredMixin, View):
             formsets = [("贡献人角色", f.RoleFormSet(instance=obj or m.Rule(), prefix="roles"))]
         rows = []
         for r in m.Rule.objects.prefetch_related("roles"):
-            r.roles_text = "，".join(f"{x.name} {x.ratio}" + ("（含工资）" if x.includes_salary else "")
+            r.roles_text = "，".join(f"{x.name} {pct(x.ratio)}" + ("（含工资）" if x.includes_salary else "")
                                     for x in r.roles.all())
             rows.append(r)
         return render(request, self.template_name, {
@@ -423,7 +452,7 @@ class ProjectPage(LoginRequiredMixin, View):
         return self._render(request)
 
     def post(self, request):
-        _require_gl(request)
+        _require_edit(request)
         action = request.POST.get("action") or "save"
         pk = request.POST.get("pk") or ""
         obj = get_object_or_404(m.Project.objects.select_related("rule"), pk=pk) if pk.isdigit() else None
@@ -432,6 +461,8 @@ class ProjectPage(LoginRequiredMixin, View):
         if obj is None:
             messages.error(request, "请先选择要操作的项目")
             return redirect("project_list")
+        if action == "payment":
+            return self._payment(request, obj)
         if action == "delete":
             if m.AccountEntry.objects.filter(stage__project=obj).exists():
                 messages.error(request, "项目已有过账记录，不能删除。")
@@ -452,12 +483,24 @@ class ProjectPage(LoginRequiredMixin, View):
                     inst.save()
                     form.save_m2m()
                     fs.save()
-                    for stage in inst.stages.all():
-                        svc.post_stage(stage)
+                    svc.repost_project(inst)
                 messages.success(request, "已保存")
                 return redirect("project_list")
         return self._render(request, form=form, formsets=[("付款阶段", fs)],
                             panel="edit" if obj else "new", obj=obj)
+
+    def _payment(self, request, project):
+        form = f.PaymentForm(request.POST, project=project)
+        if form.is_valid():
+            with transaction.atomic():
+                stage = form.save()
+                # 贡献优先额度按累计回款分配，改某一期到账会影响后面阶段，整体重算
+                svc.repost_project(stage.project)
+            messages.success(request,
+                             f"已登记 {stage.project.code} 第{stage.seq}期回款 "
+                             f"{form.cleaned_data['received_amount']:,.2f}，贡献收益已重算")
+            return redirect("project_list")
+        return self._render(request, form=form, panel="payment", obj=project)
 
     def _members(self, request, project, action):
         S = m.ProjectAssignment.Status
@@ -472,8 +515,7 @@ class ProjectPage(LoginRequiredMixin, View):
                 label = f"{member.partner}（{member.role.name}）"
                 with transaction.atomic():
                     member.delete()
-                    for stage in project.stages.exclude(received_date=None):
-                        svc.post_stage(stage)
+                    svc.repost_project(project)
                 messages.success(request, f"已移除成员 {label}，已到账阶段的分配已重算")
             return self._render(request, panel="members", obj=project)
         form = f.ProjectMemberForm(request.POST, project=project)
@@ -498,20 +540,19 @@ class ProjectPage(LoginRequiredMixin, View):
                     project=project, role=role, partner=partner, percent=percent, status=S.CONFIRMED,
                     source=m.ProjectAssignment.Source.ASSIGNED, confirmed_by=request.user,
                 )
-            for stage in project.stages.exclude(received_date=None):
-                svc.post_stage(stage)
+            svc.repost_project(project)
         messages.success(request, f"已添加成员 {partner}（{role.name} {percent}），已到账阶段的分配已重算")
         return self._render(request, panel="members", obj=project)
 
     def _render(self, request, form=None, formsets=None, panel=None, obj=None, member_form=None):
-        gl = is_gl(request.user)
+        gl = can_edit(request.user)
         panel = panel or request.GET.get("panel") or ""
         pk = request.GET.get("pk") or ""
-        if pk.isdigit() and obj is None and panel in ("edit", "members", "detail", "delete"):
+        if pk.isdigit() and obj is None and panel in ("edit", "members", "detail", "delete", "payment"):
             obj = get_object_or_404(m.Project.objects.select_related("rule"), pk=pk)
-        if panel in ("new", "edit", "members", "delete") and not gl:
+        if panel in ("new", "edit", "members", "delete", "payment") and not gl:
             panel, obj = "", None
-        if panel not in ("new", "edit", "members", "detail", "delete"):
+        if panel not in ("new", "edit", "members", "detail", "delete", "payment"):
             panel, obj = "", None
         if panel == "new":
             obj = None
@@ -520,6 +561,9 @@ class ProjectPage(LoginRequiredMixin, View):
         q = (request.GET.get("q") or "").strip()
         if q:
             qs = qs.filter(Q(code__icontains=q) | Q(name__icontains=q))
+        rule = request.GET.get("rule") or ""
+        if rule.isdigit():
+            qs = qs.filter(rule_id=int(rule))
         rows = []
         for project in qs:
             stages = list(project.stages.all())
@@ -528,7 +572,12 @@ class ProjectPage(LoginRequiredMixin, View):
                 "received": sum((s.received_amount for s in stages if s.received_date), Decimal(0)),
             })
 
-        ctx = {"title": "项目与回款" if gl else "项目一览", "rows": rows, "q": q, "panel": panel, "object": obj}
+        ctx = {"title": "项目与回款" if gl else "项目一览", "rows": rows, "q": q, "panel": panel, "object": obj,
+               "filters": [
+                   {"name": "q", "label": "项目编号或名称", "type": "text", "value": q},
+                   {"name": "rule", "label": "业务类型", "type": "select", "value": rule,
+                    "options": [(str(r.pk), r.name) for r in m.Rule.objects.order_by("name")]},
+               ]}
         if panel in ("new", "edit"):
             if form is None:
                 form = f.ProjectForm(instance=obj)
@@ -548,6 +597,10 @@ class ProjectPage(LoginRequiredMixin, View):
                             "增减成员后自动重算已到账阶段的分配。")
         elif panel == "detail" and obj is not None:
             ctx.update(project_detail_ctx(request, obj))
+        elif panel == "payment" and obj is not None:
+            ctx.update(payment_form=form or f.PaymentForm(project=obj),
+                       hint="选择付款阶段，填写该阶段的实际到账金额和日期；保存后自动重算并记入贡献人账户。"
+                            "到账合计不能超过合同额，已结算季度的到账需先冲正该季度。")
         return render(request, self.template_name, ctx)
 
 
@@ -557,8 +610,8 @@ class ProjectProgressCreate(LoginRequiredMixin, View):
     def post(self, request, pk):
         project = get_object_or_404(m.Project, pk=pk)
         me = person_of(request.user)
-        if not (is_gl(request.user) or (me and project.initiator_id == me.id)):
-            return HttpResponseForbidden("只有项目发起人或 GL 可以登记进展")
+        if not (can_edit(request.user) or (me and project.initiator_id == me.id)):
+            return HttpResponseForbidden("只有项目发起人或管理员/GP 可以登记进展")
         content = (request.POST.get("content") or "").strip()
         if not content:
             messages.error(request, "请填写进展内容")
@@ -592,8 +645,8 @@ class AssignmentDecision(LoginRequiredMixin, View):
             a.save(update_fields=["status"])
             messages.success(request, "已撤回申请")
             return back
-        if not (is_gl(request.user) or (me and a.project.initiator_id == me.id)):
-            return HttpResponseForbidden("只有项目发起人或 GL 可以审批")
+        if not (can_edit(request.user) or (me and a.project.initiator_id == me.id)):
+            return HttpResponseForbidden("只有项目发起人或管理员/GP 可以审批")
         if a.status != S.PENDING:
             messages.error(request, "该申请已处理")
             return back
@@ -615,17 +668,16 @@ class AssignmentDecision(LoginRequiredMixin, View):
             return back
         a.status, a.confirmed_by = S.CONFIRMED, request.user
         a.save(update_fields=["status", "confirmed_by"])
-        for stage in a.project.stages.exclude(received_date=None):
-            svc.post_stage(stage)
+        svc.repost_project(a.project)
         messages.success(request, f"已通过 {a.partner} 的申请，分工已生效并重算已到账阶段的分配")
         return back
 
 
 class ProjectApproveView(LoginRequiredMixin, View):
-    """GL 审核发起人提交的项目，或调整项目状态（页内表单提交，提交后回到原页面）。"""
+    """管理员或 GP 审核发起人提交的项目，或调整项目状态（页内表单提交，提交后回到原页面）。"""
 
     def post(self, request, pk):
-        if not is_gl(request.user):
+        if not can_edit(request.user):
             raise PermissionDenied
         project = get_object_or_404(m.Project, pk=pk)
         S = m.Project.Status
@@ -825,17 +877,21 @@ class MyAccount(LoginRequiredMixin, View):
 
 
 class SettingPage(LoginRequiredMixin, View):
-    """系统参数：常规参数、邮件设置、发送测试邮件，三块都在本页内联提交。"""
+    """系统参数：常规参数、邮件设置、发送测试邮件、计量回传接口，都在本页内联提交。"""
 
     template_name = "core/settings.html"
 
-    def get(self, request, form=None, email_form=None):
+    def get(self, request, form=None, email_form=None, usage_form=None, new_key=None):
         _require_gl(request)
         o = m.SystemSetting.get()
         return render(request, self.template_name, {
             "title": "系统参数",
             "form": form or f.SystemSettingForm(instance=o),
             "email_form": email_form or f.EmailSettingForm(instance=o),
+            "usage_form": usage_form or f.UsageApiSettingForm(instance=o),
+            "usage_key_set": bool(o.usage_api_key_enc),
+            "usage_logs": m.UsageApiLog.objects.select_related("project")[:20],
+            "new_key": new_key,
             "hint": (f"提高缴费基数时，超额部分个人承担：社保 {o.social_self_rate}，公积金 {o.fund_self_rate}"
                      "（= 公司比例 + 个人比例）。"),
         })
@@ -844,6 +900,22 @@ class SettingPage(LoginRequiredMixin, View):
         _require_gl(request)
         o = m.SystemSetting.get()
         action = request.POST.get("action") or "general"
+        if action == "usage_api":
+            usage_form = f.UsageApiSettingForm(request.POST, instance=o)
+            if not usage_form.is_valid():
+                return self.get(request, usage_form=usage_form)
+            new_key = None
+            with transaction.atomic():
+                obj = usage_form.save(commit=False)
+                if usage_form.cleaned_data.get("regenerate_key") or not obj.usage_api_key_enc:
+                    new_key = secrets.token_urlsafe(32)
+                    obj.usage_api_key = new_key
+                obj.save()
+            if new_key:
+                messages.success(request, "已生成计量接口密钥，明文只显示这一次，请立刻复制给外部系统")
+                return self.get(request, new_key=new_key)
+            messages.success(request, "已保存计量接口设置")
+            return redirect("settings")
         if action == "email":
             email_form = f.EmailSettingForm(request.POST, instance=o)
             if email_form.is_valid():
@@ -859,11 +931,24 @@ class SettingPage(LoginRequiredMixin, View):
                 from . import mailer
 
                 try:
-                    mailer.send_test(to)
+                    info = mailer.send_test(to)
                 except Exception as e:  # noqa: BLE001
                     messages.error(request, f"发送失败：{e}")
                 else:
-                    messages.success(request, f"测试邮件已发送到 {to}，请查收")
+                    if not info["sent"]:
+                        messages.error(request, "测试邮件未能发送：SMTP 服务器没有接收")
+                    elif not info["is_smtp"]:
+                        messages.warning(
+                            request,
+                            "未配置 SMTP 服务器：邮件只写入服务端日志，并未真正发出。"
+                            "请先填写并保存“邮件设置”后再测试。",
+                        )
+                    else:
+                        messages.success(
+                            request,
+                            f"测试邮件已通过 {info['host']}（{info['source']}）发送到 {to}，"
+                            f"Message-ID：{info['message_id']}，请查收",
+                        )
             return redirect("settings")
         form = f.SystemSettingForm(request.POST, instance=o)
         if form.is_valid():
@@ -906,7 +991,7 @@ class CompanyAccount(LoginRequiredMixin, View):
                 "source": f"结算自动（{e.settlement}）" if e.settlement_id else "手工录入",
             })
         panel = panel or request.GET.get("panel") or ""
-        if panel != "new" or not is_gl(request.user):
+        if panel != "new" or not can_edit(request.user):
             panel = ""
         if panel and form is None:
             form = f.CompanyEntryForm()
@@ -919,7 +1004,7 @@ class CompanyAccount(LoginRequiredMixin, View):
         })
 
     def post(self, request):
-        _require_gl(request)
+        _require_edit(request)
         form = f.CompanyEntryForm(request.POST)
         if form.is_valid():
             form.save()
@@ -1018,3 +1103,55 @@ class PasswordChange(LoginRequiredMixin, View):
             p.save(update_fields=["must_change_password"])
         messages.success(request, "密码已修改")
         return redirect("my_account")
+
+
+# ---------------------------------------------------------------- 登录限速
+
+# 同一个用户名连续失败这么多次后，暂停登录 LOGIN_WINDOW 秒，防止在线反复猜密码
+LOGIN_MAX_FAILS = 10
+LOGIN_WINDOW = 10 * 60
+
+
+def _fail_key(form) -> str:
+    # 登录按用户名不区分大小写匹配，计数也按不区分大小写归并
+    return "login-fails:" + ((form.data.get("username") or "").strip().casefold())[:150]
+
+
+class LoginView(auth_views.LoginView):
+    """Django 登录视图加失败限速。系统经公网域名开放，不能让人对一个账号无限次试密码。
+
+    计数存在本进程缓存里，服务重启后清零；缓存不可用时退回不限速，不影响正常登录。
+    """
+
+    def _fails(self, key):
+        try:
+            return cache.get(key, 0) or 0
+        except Exception:  # noqa: BLE001  缓存故障不影响登录
+            return 0
+
+    def get_context_data(self, **kwargs):
+        ctx = super().get_context_data(**kwargs)
+        ctx.setdefault("locked_minutes", 0)
+        return ctx
+
+    def post(self, request, *args, **kwargs):
+        form = self.get_form()
+        if self._fails(_fail_key(form)) >= LOGIN_MAX_FAILS:
+            # 不写进表单错误：表单一旦有错误，页面会显示“用户名或密码错误”
+            return self.render_to_response(self.get_context_data(form=form, locked_minutes=LOGIN_WINDOW // 60))
+        return super().post(request, *args, **kwargs)
+
+    def form_valid(self, form):
+        try:
+            cache.delete(_fail_key(form))
+        except Exception:  # noqa: BLE001
+            pass
+        return super().form_valid(form)
+
+    def form_invalid(self, form):
+        key = _fail_key(form)
+        try:
+            cache.set(key, self._fails(key) + 1, LOGIN_WINDOW)
+        except Exception:  # noqa: BLE001
+            pass
+        return super().form_invalid(form)

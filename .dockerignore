@@ -1,0 +1,35 @@
+# 版本控制与 IDE
+.git
+.gitignore
+.vscode
+.idea
+
+# 本地环境与依赖（镜像内会重新安装）
+.venv
+venv
+__pycache__
+*.pyc
+*.pyo
+
+# 密钥与本地数据（绝不入镜像）
+.env
+.env.*
+!.env.example
+db.sqlite3
+*.sqlite3
+data/
+*.sql.gz
+logs/
+.backup.cnf
+hrs.json
+
+# 构建产物（镜像内会重新 collectstatic）
+staticfiles/
+
+# 文档与测试辅助（生产镜像不需要）
+docs/
+*.md
+!README.md
+
+# 部署脚本自身不需要进镜像
+deploy/

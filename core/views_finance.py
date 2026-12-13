@@ -20,7 +20,8 @@ from . import excel
 from . import mailer
 from . import models as m
 from . import services as svc
-from .views import _int, _parse_date, _require_gl, is_gl
+from .access import can_edit
+from .views import _int, _parse_date, _require_edit
 
 K = m.AccountEntry.Kind
 
@@ -35,6 +36,15 @@ def _back_to(page, **params):
     return f"{reverse(page)}?{qs}" if qs else reverse(page)
 
 
+def _locked(date, request) -> bool:
+    """日期所在季度已分红结算时，账户不能再手工记提取、调整或冲正。返回 True 并已写入提示。"""
+    if not svc.quarter_settled(date):
+        return False
+    label = f"{date.year} 年第 {(date.month - 1) // 3 + 1} 季度"
+    messages.error(request, f"{label}已分红结算，账户不能再手工记账；如需更正请先在“季度分红”冲正该季度")
+    return True
+
+
 # ---------------------------------------------------------------- 季度结算
 
 
@@ -45,21 +55,20 @@ class SettlementPage(LoginRequiredMixin, View):
         y0, q0 = _last_quarter(dt.date.today())
         year, quarter = _int(request.GET.get("year"), y0), _int(request.GET.get("quarter"), q0)
         preview = None
-        if request.GET.get("preview") and 1 <= quarter <= 4:
-            if is_gl(request.user) and not m.DividendSettlement.objects.filter(
-                year=year, quarter=quarter, reversed=False
-            ).exists():
-                for month in range(3 * quarter - 2, 3 * quarter + 1):  # 先生成本季社保费用
-                    svc.post_monthly_social(year, month)
+        if request.GET.get("preview") and 2000 <= year <= 2100 and 1 <= quarter <= 4:
+            # 预览不写库：社保公积金费用在 preview_quarter 里按当前在册人员现算，
+            # 确认结算时才正式生成。GET 请求不做事写操作，也避免被诱导访问时改动数据。
             preview = svc.preview_quarter(year, quarter)
+        year_ok = 2000 <= year <= 2100
         settlements = m.DividendSettlement.objects.order_by("-year", "-quarter", "-id")
         return render(request, "core/settlements.html", {
-            "title": "季度分红", "year": year, "quarter": quarter, "preview": preview, "settlements": settlements,
+            "title": "季度分红", "year": year if year_ok else y0, "quarter": quarter, "preview": preview,
+            "settlements": settlements,
             "settled": m.DividendSettlement.objects.filter(year=year, quarter=quarter, reversed=False).exists(),
         })
 
     def post(self, request):
-        _require_gl(request)
+        _require_edit(request)
         action = request.POST.get("action") or ""
         if action == "reverse":
             st = get_object_or_404(m.DividendSettlement, pk=request.POST.get("pk"))
@@ -71,8 +80,8 @@ class SettlementPage(LoginRequiredMixin, View):
                 messages.success(request, f"{st} 已冲正，可修改数据后重新结算")
             return redirect("settlements")
         year, quarter = _int(request.POST.get("year"), 0), _int(request.POST.get("quarter"), 0)
-        if not 1 <= quarter <= 4:
-            messages.error(request, "季度不正确")
+        if not (2000 <= year <= 2100 and 1 <= quarter <= 4):
+            messages.error(request, "年份或季度不正确")
             return redirect("settlements")
         _, end = svc.quarter_range(year, quarter)
         if end >= dt.date.today():
@@ -156,7 +165,7 @@ class AccountPage(LoginRequiredMixin, View):
             **data})
 
     def post(self, request):
-        if not is_gl(request.user):
+        if not can_edit(request.user):
             return HttpResponseForbidden("只读用户不能录入")
         partner = get_object_or_404(m.Partner, pk=request.POST.get("person"))
         back = _back_to("account_list", tab="detail", person=partner.pk)
@@ -167,6 +176,11 @@ class AccountPage(LoginRequiredMixin, View):
             if entry is None:
                 messages.error(request, "要冲正的流水不存在")
                 return redirect(back)
+            if entry.settlement_id and not entry.settlement.reversed:
+                messages.error(request, "这笔流水来自季度分红结算，请在“季度分红”页冲正该季度，不能单独冲正")
+                return redirect(back)
+            if _locked(entry.date, request):
+                return redirect(back)
             m.AccountEntry.objects.create(
                 partner=partner, date=dt.date.today(), kind=K.ADJUST, amount=-entry.amount,
                 note=f"冲正 {entry.date:%Y-%m-%d} {entry.get_kind_display()} {entry.amount}")
@@ -176,6 +190,8 @@ class AccountPage(LoginRequiredMixin, View):
             adjust = AdjustForm(request.POST)
             if adjust.is_valid():
                 d = adjust.cleaned_data
+                if _locked(d["date"], request):
+                    return redirect(back)
                 m.AccountEntry.objects.create(partner=partner, date=d["date"], kind=K.ADJUST,
                                               amount=d["amount"], note=d["note"])
                 messages.success(request, "已录入调整")
@@ -184,6 +200,8 @@ class AccountPage(LoginRequiredMixin, View):
         form = WithdrawForm(request.POST)
         if form.is_valid():
             d = form.cleaned_data
+            if _locked(d["date"], request):
+                return redirect(back)
             svc.withdraw(partner, d["date"], d["kind"], d["amount"], d["note"])
             messages.success(request, "已录入提取")
             return redirect(back)
@@ -202,6 +220,7 @@ class MonthlySettlement(LoginRequiredMixin, View):
         today = dt.date.today()
         year = _int(request.GET.get("year") or request.POST.get("year"), today.year)
         month = _int(request.GET.get("month") or request.POST.get("month"), today.month)
+        year = min(max(year, 2000), 2100)  # 超范围年份（如 0）会让后面的日期计算抛异常
         month = min(max(month, 1), 12)
         return year, month, dt.date(year, month, calendar.monthrange(year, month)[1])
 
@@ -229,7 +248,7 @@ class MonthlySettlement(LoginRequiredMixin, View):
         })
 
     def post(self, request):
-        if not is_gl(request.user):
+        if not can_edit(request.user):
             return HttpResponseForbidden("只读用户不能录入")
         action = request.POST.get("action") or ""
         year, month, last = self.period(request)
@@ -261,6 +280,8 @@ class MonthlySettlement(LoginRequiredMixin, View):
             return redirect(mail_back)
         # 支出核销
         date = _parse_date(request.POST.get("date")) or last
+        if _locked(date, request):
+            return redirect(back)
         entries, errors = [], []
         for p in m.Partner.objects.filter(active=True):
             for k in self.kinds:

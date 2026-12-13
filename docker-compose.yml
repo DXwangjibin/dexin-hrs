@@ -1,0 +1,38 @@
+# 德新科技 收益分配系统 · 生产编排（140.143.130.131）
+#
+# 部署目录：/opt/dexin-hrs
+# 入口：容器只绑宿主机 VPC 内网 IP 172.21.16.3:8000（不绑 0.0.0.0），
+#       公网流量经共享入口 nginx-share 按域名 hhren.jingxiaoyi.com.cn 反代。
+#       与同机 jxyplus（172.21.16.3:18080）同款模式。
+#
+# 未匹配任何 server_name 的请求由 zz-default-deny.conf 拒绝，不会落到本应用。
+name: dexin-hrs
+
+services:
+  web:
+    build:
+      context: .
+      dockerfile: Dockerfile
+    image: dexin-hrs:latest
+    container_name: dexin-hrs
+    restart: unless-stopped
+    env_file:
+      - .env
+    environment:
+      # 与 Dockerfile 的 ENV TZ 双写：改这里只需 up -d 重建容器，不必重建镜像
+      TZ: Asia/Shanghai
+      # SQLite 落在挂载卷里，容器重建不丢数据
+      HRS_DB_PATH: /app/data/db.sqlite3
+    ports:
+      - "172.21.16.3:8000:8000"
+    volumes:
+      # 数据库与日志持久化；备份 cron 也从这里取文件
+      - ./data:/app/data
+      - ./logs:/app/logs
+    # 共享机器上给本应用设内存上限，避免极端情况下挤占同机其他生产应用
+    mem_limit: 512m
+    # 启动时先迁移再起服务
+    command:
+      - sh
+      - -c
+      - "python manage.py migrate --noinput -v0 && exec waitress-serve --listen=0.0.0.0:8000 --threads=8 config.wsgi:application"

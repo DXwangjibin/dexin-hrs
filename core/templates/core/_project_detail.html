@@ -16,7 +16,7 @@
     <div class="text-secondary small">共 {{ report.stages|length }} 个付款阶段</div></div></div></div>
 </div>
 
-{% if is_gl %}
+{% if can_edit %}
 <div class="card mb-3">
   <div class="card-body d-flex flex-wrap align-items-center gap-2">
     <span class="text-secondary">项目状态：<b>{{ p.get_status_display }}</b>{% if p.initiator %} · 发起人 {{ p.initiator }}{% endif %}</span>
@@ -66,25 +66,35 @@
 </div>
 {% endif %}
 
+{% if priority_cap %}
+<div class="alert alert-info mb-3">
+  贡献优先额度 <b>{{ priority_cap|money }}</b>（按项目累计回款）：已用 <b>{{ priority_used|money }}</b>，剩余 <b>{{ priority_left|money }}</b>。
+  额度内回款全部归贡献收益，不扣人员工资；超出额度的部分回归贡献收益与分红收益的比例机制。
+  {% if pending_claim_total %}其中 <b>{{ pending_claim_total|money }}</b> 因角色尚未认领而暂挂，认领确认后自动补记。{% endif %}
+</div>
+{% endif %}
+
 <div class="card mb-3">
   <div class="card-header"><h3 class="card-title">付款阶段与分配</h3></div>
   <div class="table-responsive">
   <table class="table table-vcenter card-table">
-    <thead><tr><th>阶段</th><th class="num">计划金额</th><th>计划日期</th><th class="num">到账金额</th><th>到账</th><th class="num">分配基数</th><th class="num">股东池</th><th>贡献人分配</th></tr></thead>
+    <thead><tr><th>阶段</th><th class="num">计划金额</th><th>计划日期</th><th class="num">到账金额</th><th>到账</th><th class="num">分配基数</th>{% if priority_cap %}<th class="num">额度内基数</th><th class="num">额度外基数</th><th class="num">待认领</th>{% endif %}<th class="num">股东池</th><th>贡献人分配</th></tr></thead>
     <tbody>
     {% for row in report.stages %}{% with s=row.stage bd=row.breakdown %}
     <tr>
       <td><b>第{{ s.seq }}期</b> {{ s.name }}</td><td class="num">{{ s.planned_amount|money }}</td><td>{{ s.planned_date|date:"Y-m-d"|default:"-" }}</td>
       <td class="num">{{ s.received_amount|money }}</td>
       <td>{% if s.received_date %}<span class="badge bg-green-lt">{{ s.received_date|date:"Y-m-d" }}</span>{% else %}<span class="badge bg-secondary-lt">未到账</span>{% endif %}{% if row.locked %} <span class="badge bg-secondary-lt">已结算锁定</span>{% endif %}</td>
-      <td class="num">{{ bd.base|money }}</td><td class="num">{{ bd.shareholder_pool|money }}</td>
-      <td class="small">{% for rs in bd.roles %}<div><span class="text-secondary">{{ rs.role.name }}</span> <b>{{ rs.net|money }}</b>{% if rs.salary_deduct %} <span class="text-secondary">（已扣工资 {{ rs.salary_deduct|money }}）</span>{% endif %}：{% for pp, a in rs.partners %}{{ pp }} {{ a|money }}{% if not forloop.last %}、{% endif %}{% empty %}<span class="amt-neg">未分工</span>{% endfor %}</div>{% endfor %}</td>
+      <td class="num">{{ bd.base|money }}</td>
+      {% if priority_cap %}<td class="num">{{ bd.within_base|money }}</td><td class="num">{{ bd.beyond_base|money }}</td><td class="num">{{ bd.pending_claim|money }}</td>{% endif %}
+      <td class="num">{{ bd.shareholder_pool|money }}</td>
+      <td class="small">{% for rs in bd.roles %}<div><span class="text-secondary">{{ rs.role.name }}</span> <b>{{ rs.net|money }}</b>{% if rs.priority %} <span class="text-secondary">（含额度内 {{ rs.priority|money }}）</span>{% endif %}{% if rs.salary_deduct %} <span class="text-secondary">（已扣工资 {{ rs.salary_deduct|money }}）</span>{% endif %}：{% for pp, a in rs.partners %}{{ pp }} {{ a|money }}{% if not forloop.last %}、{% endif %}{% empty %}<span class="amt-neg">未分工</span>{% endfor %}</div>{% endfor %}</td>
     </tr>
-    {% endwith %}{% empty %}<tr><td colspan="8" class="empty">暂无阶段</td></tr>{% endfor %}
+    {% endwith %}{% empty %}<tr><td colspan="{% if priority_cap %}11{% else %}8{% endif %}" class="empty">暂无阶段</td></tr>{% endfor %}
     </tbody>
   </table>
   </div>
-  <div class="card-footer text-secondary small">付款阶段、项目分工和人员工资在“项目管理”的编辑、成员面板里维护（需 GL 权限）。尚未认领的角色金额并入股东池，认领确认后自动重算。{% if any_locked %}已结算季度的到账已锁定，要修改请先到“季度结算”冲正该季度。{% endif %}</div>
+  <div class="card-footer text-secondary small">付款阶段、项目分工和人员工资在“项目管理”的编辑、成员面板里维护（需 GL 权限）。尚未认领的角色金额：额度外部分并入股东池，额度内部分暂挂待认领，认领确认后自动重算。{% if any_locked %}已结算季度的到账已锁定，要修改请先到“季度结算”冲正该季度。{% endif %}</div>
 </div>
 
 <div class="row row-cards">

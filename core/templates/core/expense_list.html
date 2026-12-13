@@ -1,7 +1,7 @@
 {% extends "core/base.html" %}
 {% load ui %}
 {% block actions %}
-  {% if is_gl and not panel %}<a class="btn btn-primary" href="?panel=new">{% icon 'plus' 18 %}新增费用</a>{% endif %}
+  {% if can_edit and not panel %}<a class="btn btn-primary" href="?panel=new">{% icon 'plus' 18 %}新增费用</a>{% endif %}
 {% endblock %}
 {% block content %}
 {% if hint %}{% include "core/_hint.html" with text=hint %}{% endif %}
@@ -23,7 +23,7 @@
 
 <div class="card">
   <div class="card-header">
-    <form method="get" class="d-flex flex-wrap gap-2 ms-auto filter-bar">
+    <form method="get" class="d-flex flex-wrap gap-2 filter-bar">
       {% for f in filters %}
         {% if f.type == 'select' %}
           <select name="{{ f.name }}" class="form-select" style="width:auto">
@@ -55,7 +55,7 @@
       <td class="text-secondary">{{ e.note }}</td>
       <td>{% if e.auto %}<span class="badge bg-secondary-lt">系统生成</span>{% else %}否{% endif %}</td>
       <td class="text-end text-nowrap col-actions">
-        {% if is_gl %}
+        {% if can_edit %}
           {% if r.locked %}<span class="badge bg-secondary-lt">{{ r.locked }}</span>
           {% else %}
           <a class="btn btn-sm" href="?panel=edit&amp;pk={{ e.pk }}">{% icon 'edit' 16 %}编辑</a>

@@ -1,5 +1,6 @@
 from django.urls import path
 
+from . import api_usage
 from . import views as v
 from . import views_finance as fv
 
@@ -8,6 +9,9 @@ from . import views_finance as fv
 urlpatterns = [
     path("", v.MyAccount.as_view(), name="my_account"),
     path("dashboard/", v.Home.as_view(), name="home"),
+
+    # 对外接口：随量收费项目的计量回传（X-API-Key 鉴权，不走会话登录）
+    path("api/v1/usage/", api_usage.usage_report, name="api_usage"),
 
     # 档案
     path("partners/", v.PartnerPage.as_view(), name="partner_list"),

@@ -55,8 +55,8 @@ DEBUG = env_bool("HRS_DEBUG", True)
 ALLOWED_HOSTS = env_list("HRS_ALLOWED_HOSTS") or (["*"] if DEBUG else [])
 CSRF_TRUSTED_ORIGINS = env_list("HRS_CSRF_TRUSTED_ORIGINS")
 
-if not DEBUG and SECRET_KEY.startswith("django-insecure"):
-    raise RuntimeError("生产环境请在 .env 里设置 HRS_SECRET_KEY")
+if not DEBUG and (SECRET_KEY.startswith("django-insecure") or "请替换" in SECRET_KEY):
+    raise RuntimeError("生产环境请在 .env 里设置 HRS_SECRET_KEY（不能是开发默认值或 .env.example 的占位内容）")
 
 
 # Application definition
@@ -107,12 +107,42 @@ WSGI_APPLICATION = "config.wsgi.application"
 # Database
 # https://docs.djangoproject.com/en/5.2/ref/settings/#databases
 
-DATABASES = {
-    "default": {
-        "ENGINE": "django.db.backends.sqlite3",
-        "NAME": os.environ.get("HRS_DB_PATH", BASE_DIR / "db.sqlite3"),
+# 未设置 HRS_DB_HOST（以及显式的 HRS_DB_ENGINE）时仍是 SQLite，老部署与本地开发零影响；
+# 设置 HRS_DB_HOST 即切换 MySQL，数据库名/账号/端口由下面前缀为 HRS_DB_ 的变量提供。
+DB_ENGINE = (
+    os.environ.get("HRS_DB_ENGINE") or ("mysql" if os.environ.get("HRS_DB_HOST") else "sqlite")
+).strip().lower()
+
+if DB_ENGINE in ("mysql", "mariadb"):
+    DATABASES = {
+        "default": {
+            "ENGINE": "django.db.backends.mysql",
+            "NAME": env("HRS_DB_NAME", "dexin_hrs"),
+            "USER": env("HRS_DB_USER", "dexin_hrs"),
+            "PASSWORD": env("HRS_DB_PASSWORD"),
+            "HOST": env("HRS_DB_HOST", "127.0.0.1"),
+            "PORT": env("HRS_DB_PORT", "3306"),
+            # 长连接减少 waitress 多线程反复建连；配合健康检查避免 MySQL 断开后的死连接
+            "CONN_MAX_AGE": int(env("HRS_DB_CONN_MAX_AGE", "60") or 60),
+            "CONN_HEALTH_CHECKS": True,
+            "OPTIONS": {
+                "charset": "utf8mb4",
+                # 与 MySQL 8 默认一致，显式写出以免服务器 sql_mode 被改宽后静默截断
+                "init_command": "SET sql_mode='STRICT_TRANS_TABLES'",
+            },
+            "TEST": {"CHARSET": "utf8mb4"},
+        }
     }
-}
+    # MySQL 没有条件唯一索引，DividendSettlement 的 uniq_active_settlement 不会建表（只会刷
+    # models.W036 警告）。该限制已由 services.settle_quarter 的系统参数行锁兜底，故在此静默。
+    SILENCED_SYSTEM_CHECKS = ["models.W036"]
+else:
+    DATABASES = {
+        "default": {
+            "ENGINE": "django.db.backends.sqlite3",
+            "NAME": os.environ.get("HRS_DB_PATH", BASE_DIR / "db.sqlite3"),
+        }
+    }
 
 
 # Password validation
@@ -165,6 +195,9 @@ LOGOUT_REDIRECT_URL = "login"
 # ---- 品牌：公司名与系统名，页面、邮件、后台统一从这里取 ----
 COMPANY_NAME = env("HRS_COMPANY_NAME", "德新科技")
 SYSTEM_NAME = env("HRS_SYSTEM_NAME", "收益分配系统")
+# 登录页对外只显示简称，不暴露系统用途。登录页任何人都可访问，
+# 不应出现“收益分配”“合伙企业”等业务信息。
+SHORT_NAME = env("HRS_SHORT_NAME", "HRS")
 
 # ---- 邮件（每月对账表）----
 EMAIL_HOST = env("HRS_EMAIL_HOST")
@@ -174,6 +207,9 @@ EMAIL_HOST_PASSWORD = env("HRS_EMAIL_PASSWORD")
 EMAIL_USE_SSL = env_bool("HRS_EMAIL_USE_SSL", True)
 EMAIL_USE_TLS = env_bool("HRS_EMAIL_USE_TLS", False) and not EMAIL_USE_SSL
 EMAIL_TIMEOUT = 30
+# Date 头用本地时区（+0800）。Django 默认写 UTC "-0000"，比服务器时间早 8 小时，
+# 部分反垃圾系统会当作异常时间特征；对账邮件与测试邮件都受影响。
+EMAIL_USE_LOCALTIME = True
 DEFAULT_FROM_EMAIL = env("HRS_EMAIL_FROM", EMAIL_HOST_USER or "noreply@localhost")
 EMAIL_BACKEND = (
     "django.core.mail.backends.smtp.EmailBackend" if EMAIL_HOST else "django.core.mail.backends.console.EmailBackend"
@@ -181,7 +217,11 @@ EMAIL_BACKEND = (
 HRS_SITE_URL = env("HRS_SITE_URL", "http://127.0.0.1:8000")
 HRS_STATEMENT_CC = env_list("HRS_STATEMENT_CC")  # 对账表抄送（如 GL 邮箱）
 
+SECURE_REFERRER_POLICY = "same-origin"
+
 # ---- https（通过反向代理提供 https 时设 HRS_HTTPS=true）----
 if env_bool("HRS_HTTPS"):
     SESSION_COOKIE_SECURE = CSRF_COOKIE_SECURE = True
     SECURE_PROXY_SSL_HEADER = ("HTTP_X_FORWARDED_PROTO", "https")
+    # HSTS 先用 1 天：配置有误时浏览器一天后就会忘记，确认稳定后再通过 HRS_HSTS_SECONDS 调大
+    SECURE_HSTS_SECONDS = int(env("HRS_HSTS_SECONDS", "86400") or 0)

@@ -24,4 +24,38 @@
     <button class="btn">{% icon 'send' 18 %}发送</button>
   </div>
 </form>
+<form method="post" class="card mt-3">{% csrf_token %}
+  <input type="hidden" name="action" value="usage_api">
+  <div class="card-header"><h3 class="card-title">{% icon 'settings' 18 %}计量回传接口</h3>
+    <div class="card-subtitle ms-2">随量收费项目的“计划付款金额”由外部系统按期回传：POST /api/v1/usage/，请求头带 X-API-Key</div></div>
+  <div class="card-body">
+    {% include "core/_fields.html" with form=usage_form %}
+    {% if new_key %}
+    <div class="alert alert-warning mt-3"><b>新密钥（只显示这一次）：</b><code>{{ new_key }}</code>
+      <div class="small mt-1">请立刻复制给外部系统；离开本页后无法再查看，只能重新生成。</div></div>
+    {% elif usage_key_set %}
+    <div class="text-secondary small mt-2">密钥已保存（加密，不回显）；如需更换请勾选“重新生成密钥”。</div>
+    {% else %}
+    <div class="text-secondary small mt-2">还没有密钥：保存本表单时会自动生成一个。</div>
+    {% endif %}
+  </div>
+  <div class="card-footer"><button class="btn btn-primary">{% icon 'check' 18 %}保存计量接口设置</button></div>
+</form>
+{% if usage_logs %}
+<div class="card mt-3">
+  <div class="card-header"><h3 class="card-title">计量接口调用记录</h3><div class="card-subtitle ms-2">最近 20 条</div></div>
+  <div class="table-responsive"><table class="table table-sm card-table mb-0">
+    <thead><tr><th>时间</th><th>来源 IP</th><th>项目</th><th>期间</th><th class="num">状态码</th><th>结果</th><th>说明</th></tr></thead>
+    <tbody>
+    {% for g in usage_logs %}
+    <tr><td class="text-nowrap">{{ g.created_at|date:"Y-m-d H:i:s" }}</td><td>{{ g.source_ip|default:"-" }}</td>
+      <td>{{ g.project.code|default:"-" }}</td><td>{{ g.period_key|default:"-" }}</td>
+      <td class="num">{{ g.status_code }}</td>
+      <td>{% if g.result == 'ok' %}<span class="badge bg-green-lt">成功</span>{% else %}<span class="badge bg-red-lt">失败</span>{% endif %}</td>
+      <td class="text-secondary small">{{ g.message }}</td></tr>
+    {% endfor %}
+    </tbody>
+  </table></div>
+</div>
+{% endif %}
 {% endblock %}

@@ -1,7 +1,7 @@
 {% extends "core/base.html" %}
 {% load ui %}
 {% block actions %}
-  {% if is_gl and panel != 'new' %}<a class="btn btn-primary" href="?panel=new">{% icon 'plus' 18 %}录入初始余额/调整</a>{% endif %}
+  {% if can_edit and panel != 'new' %}<a class="btn btn-primary" href="?panel=new">{% icon 'plus' 18 %}录入初始余额/调整</a>{% endif %}
 {% endblock %}
 {% block content %}
 {% include "core/_hint.html" with text="公司账户只记公司层面的钱：初始余额、季度留存、承担亏损和调整。固定费用在左侧菜单“固定费用”里维护，季度结算时从股东池扣除，不直接扣这里。" %}

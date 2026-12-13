@@ -28,6 +28,6 @@ python manage.py runserver        # 打开 http://127.0.0.1:8000
 项目报表、合伙人报表（可导出 Excel）、对账邮件（每月自动发送）、固定费用、公司账户、规则、系统参数。
 阶段填写到账后保存即自动过账；季度结算后对应季度的到账和费用锁定。
 
-数据库路径可用环境变量 `HRS_DB_PATH` 指定，默认项目目录下 `db.sqlite3`。
+数据库默认 SQLite，路径可用环境变量 `HRS_DB_PATH` 指定；配置 `HRS_DB_HOST`（及 `HRS_DB_NAME`、`HRS_DB_USER`、`HRS_DB_PASSWORD`、`HRS_DB_PORT`）即切换 MySQL，业务代码无需改动，切换与搬数据步骤见 [docs/deploy.md](docs/deploy.md) 第 6 节。
 
 Linux 服务器一键部署：`sudo bash deploy/install_linux.sh`，详见 [docs/deploy.md](docs/deploy.md)。计算口径见 [docs/rules.md](docs/rules.md)，计算代码在 `core/services.py`。

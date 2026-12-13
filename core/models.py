@@ -4,25 +4,29 @@
 """
 from decimal import Decimal
 
-from django.core.validators import MinValueValidator
+from django.core.validators import MaxValueValidator, MinValueValidator
 from django.db import models
 from django.utils import timezone
 
 MONEY = dict(max_digits=14, decimal_places=2)
 RATIO = dict(max_digits=7, decimal_places=4)
+# 比例类取值 0 到 1（写成小数）；金额分“不能为负”和“必须大于 0”两档
+RATE = dict(RATIO, validators=[MinValueValidator(Decimal("0")), MaxValueValidator(Decimal("1"))])
+NON_NEGATIVE = [MinValueValidator(Decimal("0"))]
+POSITIVE = [MinValueValidator(Decimal("0.01"))]
 
 
 class SystemSetting(models.Model):
     """系统参数（单条记录），GL 可在页面修改。"""
 
-    partner_base = models.DecimalField("合伙人社保公积金基数", **MONEY, default=Decimal("7000"))
-    staff_base = models.DecimalField("非合伙人社保公积金基数", **MONEY, default=Decimal("5000"))
-    social_company_rate = models.DecimalField("社保公司比例", **RATIO, default=Decimal("0.26"))
-    social_personal_rate = models.DecimalField("社保个人比例", **RATIO, default=Decimal("0.10"))
-    fund_company_rate = models.DecimalField("公积金公司比例", **RATIO, default=Decimal("0.10"))
-    fund_personal_rate = models.DecimalField("公积金个人比例", **RATIO, default=Decimal("0.10"))
+    partner_base = models.DecimalField("合伙人社保公积金基数", **MONEY, default=Decimal("7000"), validators=NON_NEGATIVE)
+    staff_base = models.DecimalField("非合伙人社保公积金基数", **MONEY, default=Decimal("5000"), validators=NON_NEGATIVE)
+    social_company_rate = models.DecimalField("社保公司比例", **RATE, default=Decimal("0.26"))
+    social_personal_rate = models.DecimalField("社保个人比例", **RATE, default=Decimal("0.10"))
+    fund_company_rate = models.DecimalField("公积金公司比例", **RATE, default=Decimal("0.10"))
+    fund_personal_rate = models.DecimalField("公积金个人比例", **RATE, default=Decimal("0.10"))
     retain_ratio = models.DecimalField(
-        "盈利季度留存比例", **RATIO, default=Decimal("0"), help_text="留存到公司账户，0 表示全额分红"
+        "盈利季度留存比例", **RATE, default=Decimal("0"), help_text="留存到公司账户，0 表示全额分红"
     )
     staff_can_view_all = models.BooleanField(
         "非合伙人可查看全部数据", default=False, help_text="不勾选时，非合伙人登录后只能看自己的账户和贡献"
@@ -40,6 +44,10 @@ class SystemSetting(models.Model):
     statement_cc = models.CharField("对账表抄送", max_length=300, blank=True, help_text="多个用逗号分隔")
     statement_day = models.PositiveSmallIntegerField("每月发送日", default=5)
 
+    # 外部系统计量回传接口（随量收费项目的“计划付款金额”来源）
+    usage_api_enabled = models.BooleanField("启用计量回传接口", default=False)
+    usage_api_key_enc = models.TextField("计量接口密钥（加密）", blank=True, editable=False)
+
     class Meta:
         verbose_name = verbose_name_plural = "系统参数"
 
@@ -54,6 +62,18 @@ class SystemSetting(models.Model):
     def get(cls) -> "SystemSetting":
         obj, _ = cls.objects.get_or_create(pk=1)
         return obj
+
+    @property
+    def usage_api_key(self) -> str:
+        from .crypto import decrypt
+
+        return decrypt(self.usage_api_key_enc)
+
+    @usage_api_key.setter
+    def usage_api_key(self, value: str):
+        from .crypto import encrypt
+
+        self.usage_api_key_enc = encrypt(value) if value else ""
 
     @property
     def smtp_password(self) -> str:
@@ -93,7 +113,7 @@ class Partner(models.Model):
         "auth.User", null=True, blank=True, on_delete=models.SET_NULL, verbose_name="登录账号",
         help_text="关联后此人登录可看到自己的账户",
     )
-    share_ratio = models.DecimalField("持股份额", **RATIO, default=0, help_text="0.2 表示 20%")
+    share_ratio = models.DecimalField("持股份额", **RATE, default=0, help_text="0.2 表示 20%")
     identity = models.CharField("身份", max_length=5, choices=Identity.choices)
     email = models.EmailField("邮箱", blank=True)
     insured = models.BooleanField("公司参保", default=True, help_text="公司为其缴纳社保公积金，按人头自动计入固定费用")
@@ -133,7 +153,7 @@ class Rule(models.Model):
 
     name = models.CharField("业务类型", max_length=50, unique=True)
     deduct_intermediary = models.BooleanField("基数扣除居间费", default=True)
-    shareholder_ratio = models.DecimalField("全体股东比例", **RATIO, default=Decimal("0.5"))
+    shareholder_ratio = models.DecimalField("全体股东比例", **RATE, default=Decimal("0.5"))
 
     class Meta:
         verbose_name = verbose_name_plural = "分配规则"
@@ -147,7 +167,7 @@ class RuleRole(models.Model):
 
     rule = models.ForeignKey(Rule, on_delete=models.CASCADE, related_name="roles", verbose_name="规则")
     name = models.CharField("角色", max_length=50)
-    ratio = models.DecimalField("比例", **RATIO)
+    ratio = models.DecimalField("比例", **RATE)
     includes_salary = models.BooleanField(
         "含人员工资", default=False, help_text="勾选后该角色金额先扣除项目登记的人员工资，余额再分给贡献人"
     )
@@ -168,6 +188,14 @@ class Project(models.Model):
         DONE = "done", "已完结"
         ARCHIVED = "archived", "已归档"
 
+    class BillingMode(models.TextChoices):
+        FIXED = "fixed", "固定合同"
+        USAGE = "usage", "随量计量"
+
+    class UsageCycle(models.TextChoices):
+        MONTH = "month", "按月"
+        QUARTER = "quarter", "按季"
+
     code = models.CharField("项目编号", max_length=50, unique=True)
     name = models.CharField("项目名称", max_length=200)
     rule = models.ForeignKey(Rule, on_delete=models.PROTECT, verbose_name="业务类型")
@@ -179,6 +207,18 @@ class Project(models.Model):
         verbose_name="发起人", help_text="在“我的账户”发起项目的人员；历史项目可为空"
     )
     status = models.CharField("状态", max_length=10, choices=Status.choices, default=Status.ACTIVE)
+    billing_mode = models.CharField(
+        "收费模式", max_length=10, choices=BillingMode.choices, default=BillingMode.FIXED,
+        help_text="随量计量项目按业务流水比率收费，付款阶段由外部系统按期回传，不预先维护"
+    )
+    usage_cycle = models.CharField(
+        "计量周期", max_length=10, choices=UsageCycle.choices, default=UsageCycle.MONTH,
+        help_text="随量计量项目的回传周期：按月或按季"
+    )
+    contribution_priority_amount = models.DecimalField(
+        "贡献优先额度", **MONEY, default=Decimal("0"), validators=NON_NEGATIVE,
+        help_text="项目级累计回款额度：额度内回款全部归贡献收益（不扣人员工资），超出部分回归比例机制；0 表示不启用"
+    )
 
     class Meta:
         verbose_name = verbose_name_plural = "项目"
@@ -197,13 +237,26 @@ class Project(models.Model):
 class PaymentStage(models.Model):
     """项目付款阶段（从表）。实际到账后才参与分配。"""
 
+    class Source(models.TextChoices):
+        MANUAL = "manual", "手工维护"
+        API = "api", "接口回传"
+
     project = models.ForeignKey(Project, on_delete=models.CASCADE, related_name="stages", verbose_name="项目")
     seq = models.PositiveSmallIntegerField("阶段序号")
     name = models.CharField("阶段名称", max_length=100, blank=True)
-    planned_amount = models.DecimalField("计划付款金额", **MONEY)
+    planned_amount = models.DecimalField("计划付款金额", **MONEY, validators=NON_NEGATIVE)
     planned_date = models.DateField("计划付款日期", null=True, blank=True)
-    received_amount = models.DecimalField("实际到账金额", **MONEY, default=0)
+    received_amount = models.DecimalField("实际到账金额", **MONEY, default=0, validators=NON_NEGATIVE)
     received_date = models.DateField("实际到账日期", null=True, blank=True)
+    period_key = models.CharField(
+        "计量期间", max_length=16, blank=True, default="", db_index=True,
+        help_text="随量计量项目的期间标识，如 2026-01 或 2026-Q1；手工阶段留空"
+    )
+    source = models.CharField("来源", max_length=10, choices=Source.choices, default=Source.MANUAL)
+    business_amount = models.DecimalField(
+        "业务流水", **MONEY, null=True, blank=True, validators=NON_NEGATIVE, help_text="接口回传的计量依据，仅留痕"
+    )
+    rate = models.DecimalField("费率", **RATE, null=True, blank=True, help_text="0.02 表示 2%，仅留痕")
 
     class Meta:
         verbose_name = verbose_name_plural = "付款阶段"
@@ -212,6 +265,28 @@ class PaymentStage(models.Model):
 
     def __str__(self):
         return f"{self.project.code}-第{self.seq}期"
+
+
+class UsageApiLog(models.Model):
+    """计量回传接口调用记录（成功和失败都记，便于排查与对账）。"""
+
+    created_at = models.DateTimeField("调用时间", auto_now_add=True)
+    source_ip = models.CharField("来源 IP", max_length=64, blank=True)
+    project = models.ForeignKey(
+        Project, null=True, blank=True, on_delete=models.SET_NULL, related_name="usage_logs", verbose_name="项目"
+    )
+    period_key = models.CharField("计量期间", max_length=16, blank=True)
+    request_body = models.TextField("请求体", blank=True)
+    status_code = models.PositiveSmallIntegerField("状态码", default=200)
+    result = models.CharField("结果", max_length=20, default="ok")
+    message = models.CharField("说明", max_length=300, blank=True)
+
+    class Meta:
+        verbose_name = verbose_name_plural = "计量接口调用记录"
+        ordering = ("-created_at", "-id")
+
+    def __str__(self):
+        return f"{self.created_at:%Y-%m-%d %H:%M} {self.project or '-'} {self.period_key} {self.result}"
 
 
 class ProjectAssignment(models.Model):
@@ -230,7 +305,7 @@ class ProjectAssignment(models.Model):
     project = models.ForeignKey(Project, on_delete=models.CASCADE, related_name="assignments", verbose_name="项目")
     role = models.ForeignKey(RuleRole, on_delete=models.PROTECT, verbose_name="角色")
     partner = models.ForeignKey(Partner, on_delete=models.PROTECT, verbose_name="贡献人")
-    percent = models.DecimalField("角色内占比", **RATIO, default=Decimal("1"))
+    percent = models.DecimalField("角色内占比", **RATE, default=Decimal("1"))
     status = models.CharField("状态", max_length=10, choices=Status.choices, default=Status.CONFIRMED)
     source = models.CharField("来源", max_length=10, choices=Source.choices, default=Source.ASSIGNED)
     note = models.CharField("备注", max_length=200, blank=True)
@@ -265,7 +340,7 @@ class ProjectSalary(models.Model):
 
     project = models.ForeignKey(Project, on_delete=models.CASCADE, related_name="salaries", verbose_name="项目")
     date = models.DateField("日期")
-    amount = models.DecimalField("金额", **MONEY)
+    amount = models.DecimalField("金额", **MONEY, validators=POSITIVE)
     note = models.CharField("说明", max_length=200, blank=True)
 
     class Meta:
@@ -285,7 +360,7 @@ class FixedExpense(models.Model):
 
     date = models.DateField("日期")
     category = models.CharField("类别", max_length=10, choices=Category.choices)
-    amount = models.DecimalField("金额", **MONEY)
+    amount = models.DecimalField("金额", **MONEY, validators=POSITIVE)
     note = models.CharField("说明", max_length=200, blank=True)
     auto = models.BooleanField("系统生成", default=False, editable=False)
 
@@ -330,7 +405,7 @@ class CompanyEntry(models.Model):
 
     date = models.DateField("日期")
     kind = models.CharField("类型", max_length=10, choices=Kind.choices)
-    amount = models.DecimalField("金额", **MONEY)
+    amount = models.DecimalField("金额", **MONEY)  # 承担亏损为负数，不能限制为正
     settlement = models.ForeignKey(
         DividendSettlement, null=True, blank=True, on_delete=models.PROTECT, verbose_name="来源分红"
     )
@@ -378,7 +453,7 @@ class AccountEntry(models.Model):
     partner = models.ForeignKey(Partner, on_delete=models.PROTECT, related_name="entries", verbose_name="合伙人")
     date = models.DateField("日期")
     kind = models.CharField("类型", max_length=20, choices=Kind.choices)
-    amount = models.DecimalField("金额", **MONEY)
+    amount = models.DecimalField("金额", **MONEY)  # 出账为负数，不能限制为正
     stage = models.ForeignKey(PaymentStage, null=True, blank=True, on_delete=models.PROTECT, verbose_name="来源阶段")
     role = models.ForeignKey(RuleRole, null=True, blank=True, on_delete=models.PROTECT, verbose_name="来源角色")
     settlement = models.ForeignKey(

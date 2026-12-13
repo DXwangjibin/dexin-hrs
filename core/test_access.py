@@ -36,8 +36,32 @@ class AccessTest(TestCase):
         self.ls.refresh_from_db()
         self.assertFalse(self.ls.must_change_password)
         self.assertEqual(c.get(reverse("report_partners")).status_code, 200)  # 合伙人可看全部
-        self.assertEqual(c.post(reverse("project_list"), {"action": "save"}).status_code, 403)  # 但只读
+        # 李四是 GP：可编辑业务数据，但基础设置仍仅管理员
+        self.assertNotEqual(c.post(reverse("project_list"), {"action": "save"}).status_code, 403)
+        self.assertEqual(c.get(reverse("settings")).status_code, 403)
+        # 人员与账号、分配规则：列表可只读查看，提交修改仅管理员
+        self.assertEqual(c.get(reverse("partner_list")).status_code, 200)
+        self.assertEqual(c.post(reverse("partner_list"), {"action": "save", "name": "x"}).status_code, 403)
+        self.assertEqual(c.get(reverse("rule_list")).status_code, 200)
+        self.assertEqual(c.post(reverse("rule_list"), {"action": "save"}).status_code, 403)
         self.assertContains(c.get(reverse("my_account")), "李四")
+
+    def test_lp_is_readonly(self):
+        """LP 看全部但只读：业务数据也不能改。"""
+        pw = self.create_account(self.ww, "wangwu")
+        self.ww.refresh_from_db()
+        self.ww.must_change_password = False
+        self.ww.save()
+        c = self.client_class()
+        self.assertTrue(c.login(username="wangwu", password=pw))
+        self.assertEqual(c.get(reverse("report_partners")).status_code, 200)  # 可看全部
+        self.assertEqual(c.post(reverse("project_list"), {"action": "save"}).status_code, 403)  # 但只读
+        self.assertEqual(c.get(reverse("settings")).status_code, 403)
+        r = c.get(reverse("my_account"))
+        self.assertContains(r, ">LP</span>")
+        self.assertNotContains(r, ">GP</span>")
+        self.assertNotContains(r, "日常维护")
+        self.assertContains(r, "全员查询")
 
     def test_staff_sees_only_own(self):
         pw = self.create_account(self.xz, "xiaozhao")
@@ -51,6 +75,10 @@ class AccessTest(TestCase):
         r = c.get(reverse("my_account"))
         self.assertContains(r, "P001")
         self.assertNotContains(r, "张三")
+        # 普通员工（Staff）不显示身份徽标
+        self.assertNotContains(r, ">GP</span>")
+        self.assertNotContains(r, ">LP</span>")
+        self.assertContains(r, "改密码")
         self.assertEqual(c.get(reverse("ledger_export", args=[self.xz.pk])).status_code, 200)
         self.assertEqual(c.get(reverse("ledger_export", args=[self.zs.pk])).status_code, 403)
         cfg = SystemSetting.get()
@@ -89,3 +117,15 @@ class AccessTest(TestCase):
         c.login(username="nobody", password="x")
         self.assertRedirects(c.get(reverse("home")), reverse("my_account"))
         self.assertContains(c.get(reverse("my_account")), "还没有关联人员")
+
+    def test_login_page_hides_business_info(self):
+        """登录页任何人可访问，不得泄露系统用途等私密信息。"""
+        r = self.client_class().get(reverse("login"))
+        html = r.content.decode()
+        for secret in ("收益分配", "合伙企业", "项目制", "分红", "结算", "合伙人"):
+            self.assertNotIn(secret, html, f"登录页不应出现「{secret}」")
+        # 只暴露公司名与系统简称
+        self.assertIn("德新科技", html)
+        self.assertIn("HRS", html)
+        self.assertIn("用户名", html)
+        self.assertIn("密码", html)

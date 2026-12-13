@@ -61,13 +61,28 @@ class HomePageTest(TestCase):
         self.zs.user.groups.add(Group.objects.create(name="GL"))
 
     def test_partner_home_has_four_tabs_and_names(self):
-        self.client.force_login(self.ls.user)
+        self.client.force_login(self.ls.user)  # 李四是 GP
         r = self.client.get(reverse("my_account"), {"tab": "rank", "range": "all"})
         for k in ("概览", "我的项目", "我的账户流水", "我在全员中", "全员收益排行", "张三", "王五"):
             self.assertContains(r, k)
-        # 合伙人菜单：只读查询，不出现维护菜单
+        # GP 菜单：可维护业务数据，但没有基础设置
+        self.assertContains(r, "收益看板")
+        self.assertContains(r, "日常维护")
+        self.assertContains(r, ">GP</span>")
+        self.assertNotContains(r, ">LP</span>")
+        self.assertNotContains(r, "系统参数")
+        self.assertNotContains(r, "分配规则")
+
+    def test_lp_menu_is_readonly(self):
+        """LP 菜单：只读查询，不出现维护菜单。"""
+        self.ww.user = User.objects.create_user("ww", password="x")
+        self.ww.save(update_fields=["user"])
+        self.client.force_login(self.ww.user)
+        r = self.client.get(reverse("my_account"))
         self.assertContains(r, "收益看板")
         self.assertContains(r, "全员查询")
+        self.assertContains(r, ">LP</span>")
+        self.assertNotContains(r, ">GP</span>")
         self.assertNotContains(r, "日常维护")
         self.assertNotContains(r, "系统参数")
 

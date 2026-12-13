@@ -14,7 +14,7 @@
 <div class="card mb-3">
   <div class="card-header"><h3 class="card-title">{% icon 'wallet' 18 %} 支出核销</h3>
     <div class="card-subtitle ms-2">录入本月实际发给每人的金额，保存后从个人账户扣减；“本月已录”是该月已录入的累计数，避免重复录入</div></div>
-  {% if is_gl %}
+  {% if can_edit %}
   <form method="post" onsubmit="return confirm('确认录入本月支出？保存后将从个人账户扣减，录错需另做调整。')">{% csrf_token %}
     <input type="hidden" name="year" value="{{ year }}"><input type="hidden" name="month" value="{{ month }}">
     <div class="card-body border-bottom d-flex flex-wrap gap-2 align-items-center filter-bar">
@@ -47,7 +47,7 @@
     {% if social_done %}<span class="badge bg-green-lt ms-2">已计提</span>{% else %}<span class="badge bg-yellow-lt ms-2">未计提</span>{% endif %}</div>
   <div class="card-body text-secondary">按在册参保人头生成本月公司列支的社保、公积金费用，并从个人账户扣除超额自担部分。可重复执行，只补差额。</div>
   <div class="card-footer">
-    {% if is_gl %}
+    {% if can_edit %}
     <form method="post">{% csrf_token %}
       <input type="hidden" name="action" value="social">
       <input type="hidden" name="year" value="{{ year }}"><input type="hidden" name="month" value="{{ month }}">
@@ -62,7 +62,7 @@
   <div class="card-body">
     <div class="alert alert-info mb-3">每月 {{ cfg.statement_day }} 号由定时任务自动发送上月对账表（含账户流水 Excel 附件），已成功发送的不会重复发。
       当前 SMTP：{% if smtp.host %}<b>{{ smtp.host }}</b>（来源：{{ smtp.source }}，发件人 {{ smtp.from_email }}）{% else %}<span class="amt-neg">未配置</span>，请在左侧菜单“系统参数”中填写{% endif %}。</div>
-    {% if is_gl %}
+    {% if can_edit %}
     <form method="post" onsubmit="return confirm('确认发送对账表邮件？将立即发给所选收件人。')">{% csrf_token %}
       <input type="hidden" name="action" value="statements">
       <input type="hidden" name="year" value="{{ year }}"><input type="hidden" name="month" value="{{ month }}">

@@ -2,7 +2,7 @@
 {% load ui %}
 {% block pretitle %}<div class="page-pretitle">{% now "Y年n月j日" %}</div>{% endblock %}
 {% block page_title %}收益看板{% endblock %}
-{% block actions %}{% if is_gl %}
+{% block actions %}{% if can_edit %}
   <a class="btn" href="{% url 'monthly_settlement' %}">{% icon 'calendar' 18 %}月度结算</a>
   <a class="btn btn-primary" href="{% url 'project_list' %}">{% icon 'cash' 18 %}登记回款</a>
 {% elif me %}<a class="btn" href="{% url 'my_account' %}?tab=rank">{% icon 'trophy' 18 %}我在全员中</a>{% endif %}{% endblock %}

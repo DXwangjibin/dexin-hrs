@@ -91,5 +91,7 @@ class MailTest(TestCase):
         self.assertEqual([m.to for m in mail.outbox], [["ls@example.com"]])
         self.assertTrue(mail.outbox[-1].subject.startswith(f"【{settings.COMPANY_NAME}】"))
         self.assertIn(settings.SYSTEM_NAME, mail.outbox[-1].alternatives[0][0])
-        self.client.post(reverse("settings"), {"action": "test_email", "to": "x@example.com"})
+        r = self.client.post(reverse("settings"), {"action": "test_email", "to": "x@example.com"}, follow=True)
         self.assertEqual(mail.outbox[-1].subject, f"【{settings.SYSTEM_NAME}】测试邮件")
+        # 未配置 SMTP 时邮件只进控制台后端，页面不能提示“已发送”
+        self.assertContains(r, "并未真正发出")

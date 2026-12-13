@@ -1,6 +1,6 @@
 from django.conf import settings
 
-from .access import ALL, is_gl, person_of, scope
+from .access import ALL, can_edit, is_gl, person_of, scope
 
 
 SECTIONS = {
@@ -13,12 +13,18 @@ SECTIONS = {
 
 def roles(request):
     user = request.user
-    brand = {"company_name": settings.COMPANY_NAME, "system_name": settings.SYSTEM_NAME}
+    brand = {"company_name": settings.COMPANY_NAME, "system_name": settings.SYSTEM_NAME,
+             "short_name": settings.SHORT_NAME}
     if not user.is_authenticated:
-        return {"is_gl": False, **brand}
+        return {"is_gl": False, "can_edit": False, **brand}
     gl = is_gl(user)
+    edit = can_edit(user)
     match = getattr(request, "resolver_match", None)
     section = SECTIONS.get(match.url_name if match else "", "")
-    if section and not gl and section != "报表":
+    # 非编辑账号（LP / 非合伙人）看到的是只读版页面，分组名改为“全员查询”
+    if section and not edit and section != "报表":
         section = "全员查询"
-    return {"is_gl": gl, "me": person_of(user), "can_view_all": scope(user) == ALL, "section": section, **brand}
+    return {
+        "is_gl": gl, "can_edit": edit, "me": person_of(user),
+        "can_view_all": scope(user) == ALL, "section": section, **brand,
+    }

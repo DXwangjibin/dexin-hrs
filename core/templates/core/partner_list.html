@@ -53,7 +53,7 @@
 
 <div class="card">
   <div class="card-header">
-    <form method="get" class="d-flex flex-wrap gap-2 ms-auto filter-bar">
+    <form method="get" class="d-flex flex-wrap gap-2 filter-bar">
       {% for f in filters %}
         {% if f.type == 'select' %}
           <select name="{{ f.name }}" class="form-select" style="width:auto">
