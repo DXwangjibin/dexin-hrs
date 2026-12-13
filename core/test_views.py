@@ -186,7 +186,7 @@ class ViewTest(TestCase):
         self.assertContains(r, "2026-01-15")   # 从表：到账日期
 
     def test_project_focus_panels_only_show_current_project(self):
-        """详情/编辑面板聚焦当前项目：不再渲染项目列表和其他项目的阶段弹窗。"""
+        """新建/详情/编辑面板聚焦当前项目：不再渲染项目列表和其他项目的阶段弹窗。"""
         sample.load()
         self.client.force_login(self.gl)
         p1 = Project.objects.get(code="P001")
@@ -199,6 +199,15 @@ class ViewTest(TestCase):
             self.assertNotContains(r, p2.code)            # 其他项目编号
             self.assertNotContains(r, "<th>项目编号</th>")  # 主表表头（编辑表单里也有“项目编号”标签，不能用纯文本判断）
             self.assertNotContains(r, f'id="stages-{p2.pk}"')  # 其他项目的阶段弹窗
+        r = self.client.get(reverse("project_list"), {"panel": "new"})
+        self.assertEqual(r.status_code, 200)
+        self.assertContains(r, "新建项目")
+        self.assertNotContains(r, p2.code)            # 其他项目编号（提示语里的“P001 起顺延”是编号规则说明，不是项目数据）
+        self.assertNotContains(r, p1.name)
+        self.assertNotContains(r, p2.name)
+        self.assertNotContains(r, "<th>项目编号</th>")
+        self.assertNotContains(r, f'id="stages-{p1.pk}"')
+        self.assertNotContains(r, f'id="stages-{p2.pk}"')
         # 关闭面板后，列表页仍展示全部项目
         r = self.client.get(reverse("project_list"))
         self.assertContains(r, p2.code)

@@ -208,8 +208,8 @@
 </div>
 {% endif %}
 
-{# 详情/编辑面板是聚焦当前项目的独立视图：不再渲染项目列表和其他项目的阶段弹窗 #}
-{% if panel != 'detail' and panel != 'edit' %}
+{# 新建/详情/编辑面板是聚焦当前项目的独立视图：不再渲染项目列表和其他项目的阶段弹窗 #}
+{% if panel != 'new' and panel != 'detail' and panel != 'edit' %}
 <div class="card">
   <div class="card-header">
     <form method="get" class="d-flex flex-wrap gap-2 filter-bar">
