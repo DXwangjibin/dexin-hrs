@@ -1,0 +1,24 @@
+{% load ui %}
+<span class="share-cell text-nowrap">
+  {% if share.received %}<b class="share-ratio">{{ share.ratio|pct }}</b>{% else %}<span class="text-secondary">—</span>{% endif %}
+  <span class="share-help" role="button" tabindex="0" data-share-tip data-print-hide aria-label="查看占比计算过程">{% icon 'help-circle' 16 %}</span>
+  <template class="share-tip-body">
+    <div class="share-tip">
+      <div class="mb-1">统一口径：<b>我的贡献收益 ÷ 项目累计回款</b></div>
+      <div>项目累计回款（已到账）：<b>{{ share.received|money }}</b> 元</div>
+      <div>我的贡献收益（已入账）：<b>{{ share.mine|money }}</b> 元</div>
+      {% if share.received %}
+      <div class="mt-1">占比 = {{ share.mine|amount }} ÷ {{ share.received|amount }} = <b>{{ share.ratio|pct }}</b></div>
+      {% else %}
+      <div class="mt-1 text-secondary">项目还没有到账阶段，暂时算不出占比。</div>
+      {% endif %}
+      {% if share.rows %}
+      <div class="mt-2 fw-bold">逐期计算</div>
+      {% for r in share.rows %}
+      <div class="mt-1">第{{ r.stage.seq }}期（{{ r.stage.received_date|date:"Y-m-d" }}）到账 {{ r.received|amount }} → 分配基数 {{ r.base|amount }} → 我分得 <b>{{ r.posted|amount }}</b>{% for p in r.parts %}；{{ p.role.name }} 可分 {{ p.net|amount }}{% if p.deduct %}（已扣人员工资 {{ p.deduct|amount }}）{% endif %}{% if p.priority %}（含优先额度内 {{ p.priority|amount }}）{% endif %} → 我 {{ p.amount|amount }}{% endfor %}</div>
+      {% endfor %}
+      {% endif %}
+      <div class="mt-2 text-secondary">“角色内占比”只是同一角色内部的拆分权重（两人各 50% 不代表各拿项目一半）；实际到手按“到账金额 → 分配基数（摊居间费）→ 角色比例 → 角色内占比”逐期计算，未到账阶段不参与。</div>
+    </div>
+  </template>
+</span>

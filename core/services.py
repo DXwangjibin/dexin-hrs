@@ -466,6 +466,35 @@ def assignment_shares(project: Project) -> list[dict]:
     return rows
 
 
+def my_project_share(project: Project, partner: Partner) -> dict:
+    """本人在单个项目里的统一口径占比：我的贡献收益 ÷ 项目累计回款，并给出逐期计算过程。
+
+    「角色内占比」只是同一角色内部的拆分权重（两人各 60%/40% 不代表各拿项目的六成/四成），
+    回答不了“我能拿多少”。统一口径把分母固定为项目累计回款（已到账阶段合计），
+    分子取本人已入账的贡献收益，逐期给出：到账金额 → 分配基数 → 角色可分金额 → 拆给我的金额。
+    """
+    posted = defaultdict(lambda: ZERO)
+    for stage_id, s in (AccountEntry.objects.filter(partner=partner, stage__project=project,
+                                                    kind=AccountEntry.Kind.CONTRIBUTION)
+                        .values("stage_id").annotate(s=Sum("amount")).values_list("stage_id", "s")):
+        posted[stage_id] = s or ZERO
+    rows, received, mine = [], ZERO, ZERO
+    for stage in project.stages.exclude(received_date=None).order_by("received_date", "seq"):
+        bd = stage_breakdown(stage)
+        parts = [
+            {"role": rs.role, "net": rs.net, "deduct": rs.salary_deduct,
+             "priority": rs.priority, "amount": amt}
+            for rs in bd.roles for p, amt in rs.partners if p.id == partner.id
+        ]
+        amt = posted.get(stage.pk, ZERO)
+        rows.append({"stage": stage, "received": stage.received_amount, "base": bd.base,
+                     "within": bd.within_base, "beyond": bd.beyond_base, "posted": amt, "parts": parts})
+        received += stage.received_amount
+        mine += amt
+    return {"received": received, "mine": mine,
+            "ratio": (mine / received) if received else ZERO, "rows": rows}
+
+
 def project_report(project: Project, people: list[Partner] | None = None) -> dict:
     """项目维度：各阶段回款、股东池、各人贡献收益和分红收益参考（股东池按持股折算，未扣固定费用）。
 

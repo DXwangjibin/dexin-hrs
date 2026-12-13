@@ -156,6 +156,13 @@ body { font-feature-settings: "tnum"; color: var(--ink); }
 .report-table-plain tr.rank-me td { background: rgba(31,91,214,.07); font-weight: 600; }
 .report-table-plain tfoot td { border-top: 1px solid var(--ink); border-bottom: 0; font-weight: 600; }
 .report-note { font-size: .75rem; color: #8a97ab; margin-top: .5rem; }
+/* 统一口径占比：问号提示 */
+.share-cell { display: inline-flex; align-items: center; gap: .25rem; }
+.share-help { color: #8a97ab; cursor: pointer; display: inline-flex; align-items: center; }
+.share-help:hover, .share-help:focus { color: var(--tblr-primary); }
+.popover { max-width: 420px; }
+.share-tip { font-size: .8rem; line-height: 1.6; text-align: left; }
+.share-tip b { color: var(--ink); }
 @media (max-width: 575.98px) {
   .report-paper { padding: 1.1rem; }
   .figure { border-right: 0; border-bottom: 1px solid #e3e8ef; }

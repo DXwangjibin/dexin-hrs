@@ -831,6 +831,8 @@ class MyAccount(LoginRequiredMixin, View):
                 "project": prj, "initiator": prj.initiator_id == p.id,
                 "roles": [a for a in mine if a.project_id == prj.id and a.status in (S.PENDING, S.CONFIRMED)],
                 "progress": prj.progress.first(), "contribution": rep["by_project"].get(prj, Decimal(0)),
+                # 统一口径占比：我的贡献收益 ÷ 项目累计回款（“角色内占比”只是角色内部拆分权重）
+                "share": svc.my_project_share(prj, p),
             })
         open_projects = list(
             m.Project.objects.filter(status=m.Project.Status.ACTIVE)

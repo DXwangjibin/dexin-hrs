@@ -134,11 +134,14 @@
   <section class="report-section">
     <h2><span class="no">03</span>收益来源<small>累计贡献收益，按项目</small></h2>
     <table class="report-table-plain">
-      <thead><tr><th>项目</th><th>我的角色</th><th class="num">已记贡献</th><th style="width:28%">占我的贡献</th></tr></thead>
+      <thead><tr><th>项目</th><th>我的角色 / 我的收益占回款</th><th class="num">已记贡献</th><th style="width:28%">占我的贡献</th></tr></thead>
       <tbody>
       {% for r in my_projects %}
       <tr><td><b>{{ r.project.code }}</b> {{ r.project.name }}{% if r.initiator %} <span class="badge bg-blue-lt">我发起</span>{% endif %}</td>
-        <td>{% for a in r.roles %}{{ a.role.name }} {{ a.percent|pct }}{% if a.status != 'confirmed' %}（待确认）{% endif %}{% if not forloop.last %}、{% endif %}{% empty %}<span class="text-secondary">—</span>{% endfor %}</td>
+        <td>
+          <div>{% for a in r.roles %}{{ a.role.name }}{% if a.status != 'confirmed' %}（待确认）{% endif %}{% if not forloop.last %}、{% endif %}{% empty %}<span class="text-secondary">—</span>{% endfor %}</div>
+          <div class="small text-secondary mt-1">占回款 {% include "core/_share_tip.html" with share=r.share %}</div>
+        </td>
         <td class="num">{{ r.contribution|m0 }}</td>
         <td><div class="d-flex align-items-center gap-2"><div class="progress progress-sm flex-fill"><div class="progress-bar" style="width:{{ r.contribution|ratio:rep.contribution }}%"></div></div><span class="small text-secondary" style="width:2.5rem">{{ r.contribution|ratio:rep.contribution }}%</span></div></td></tr>
       {% empty %}<tr><td colspan="4" class="empty">还没有参与项目。可以在“我的项目”里申请加入或发起项目。</td></tr>{% endfor %}
@@ -174,7 +177,7 @@
       <tbody>
       {% for r in ledger.rows|slice:"-6:" reversed %}{% with e=r.entry %}
       <tr><td class="text-nowrap">{{ e.date|date:"m-d" }}</td><td class="text-nowrap">{{ e.get_kind_display }}</td>
-        <td class="text-secondary">{{ e.note|truncatechars:36 }}</td>
+        <td class="text-secondary">{% if e.stage %}<b>{{ e.stage.project.code }}</b> {{ e.stage.project.name }} · 第{{ e.stage.seq }}期{% if e.role %} · {{ e.role.name }}{% endif %}{% with prefix=e.stage|stringformat:"s" %}{% with rest=e.note|cut:prefix %}{% if rest.strip %} · {{ rest.strip }}{% endif %}{% endwith %}{% endwith %}{% else %}{{ e.note|truncatechars:36 }}{% endif %}</td>
         <td class="num">{% if e.amount > 0 %}<span class="amt-pos">+{{ e.amount|amount }}</span>{% else %}{{ e.amount|money }}{% endif %}</td></tr>
       {% endwith %}{% empty %}<tr><td colspan="4" class="empty">暂无流水</td></tr>{% endfor %}
       </tbody>
@@ -215,14 +218,17 @@
   <div class="card-header"><h3 class="card-title">我参与的项目</h3>
     <div class="card-subtitle ms-2">我发起的和我参与的；点“查看分配”看每期回款怎么分</div></div>
   <div class="table-responsive"><table class="table table-vcenter card-table">
-    <thead><tr><th>项目</th><th>我的角色</th><th>状态</th><th class="num">已记贡献</th><th>最新进展</th><th class="w-1"></th></tr></thead>
+    <thead><tr><th>项目</th><th>我的角色 / 我的收益占回款</th><th>状态</th><th class="num">已记贡献</th><th>最新进展</th><th class="w-1"></th></tr></thead>
     <tbody>
     {% for r in my_projects %}{% with p=r.project %}
     <tr>
       <td><b>{{ p.code }}</b> {{ p.name }}
         {% if r.initiator %}<span class="badge bg-blue-lt ms-1">我发起</span>{% endif %}
       </td>
-      <td>{% for a in r.roles %}<span class="badge {% if a.status == 'confirmed' %}bg-green-lt{% else %}bg-yellow-lt{% endif %} me-1">{{ a.role.name }} {{ a.percent|pct }}{% if a.status != 'confirmed' %}（待确认）{% endif %}</span>{% empty %}<span class="text-secondary">—</span>{% endfor %}</td>
+      <td>
+        <div>{% for a in r.roles %}<span class="badge {% if a.status == 'confirmed' %}bg-green-lt{% else %}bg-yellow-lt{% endif %} me-1">{{ a.role.name }}{% if a.status != 'confirmed' %}（待确认）{% endif %}</span>{% empty %}<span class="text-secondary">—</span>{% endfor %}</div>
+        <div class="small text-secondary mt-1">占回款 {% include "core/_share_tip.html" with share=r.share %}</div>
+      </td>
       <td><span class="badge bg-secondary-lt">{{ p.get_status_display }}</span></td>
       <td class="num">{{ r.contribution|money }}</td>
       <td class="text-secondary">{% if r.progress %}{{ r.progress.date|date:"Y-m-d" }} {{ r.progress.content|truncatechars:40 }}{% else %}暂无{% endif %}</td>
@@ -413,5 +419,18 @@ document.querySelectorAll('[data-switch-tab]').forEach(function (a) {
     if (t && window.bootstrap) { e.preventDefault(); bootstrap.Tab.getOrCreateInstance(t).show(); window.scrollTo({top: 0, behavior: 'smooth'}); }
   });
 });
+// 统一口径占比的问号：悬停或点击弹出计算过程（内容放在同格的 <template> 里）
+(function () {
+  var lib = window.bootstrap || (window.tabler && window.tabler.bootstrap);
+  if (!lib || !lib.Popover) return;
+  document.querySelectorAll('[data-share-tip]').forEach(function (el) {
+    var tpl = el.parentElement.querySelector('.share-tip-body');
+    if (!tpl) return;
+    lib.Popover.getOrCreateInstance(el, {
+      html: true, trigger: 'hover click', placement: 'top', container: 'body',
+      title: '我的收益占回款怎么算', content: tpl.innerHTML
+    });
+  });
+})();
 </script>
 {% endblock %}
