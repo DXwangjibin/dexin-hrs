@@ -467,32 +467,88 @@ def assignment_shares(project: Project) -> list[dict]:
 
 
 def my_project_share(project: Project, partner: Partner) -> dict:
-    """本人在单个项目里的统一口径占比：我的贡献收益 ÷ 项目累计回款，并给出逐期计算过程。
+    """本人在单个项目里的收益占回款比例，并给出**从分配规则正向推演**的过程。
 
-    「角色内占比」只是同一角色内部的拆分权重（两人各 60%/40% 不代表各拿项目的六成/四成），
-    回答不了“我能拿多少”。统一口径把分母固定为项目累计回款（已到账阶段合计），
-    分子取本人已入账的贡献收益，逐期给出：到账金额 → 分配基数 → 角色可分金额 → 拆给我的金额。
+    推演链条（每期）：到账金额 × 分配基数系数 = 分配基数
+    → 分配基数 × 角色比例 = 角色金额（额度内按角色比例归一化、不扣工资；额度外扣人员工资）
+    → 角色金额 × 我在该角色的生效占比（我的角色内占比 ÷ 该角色已确认成员占比合计）= 我分得。
+    「角色内占比」只是同一角色内部的拆分权重，单独看回答不了“我能拿多少”，
+    必须乘上角色比例和分配基数系数才折算成占回款的统一口径。
     """
+    factor = _base_factor(project)
+    cap = project.contribution_priority_amount or ZERO
+    confirmed = list(project.assignments.filter(status=ProjectAssignment.Status.CONFIRMED)
+                     .select_related("role", "partner").order_by("id"))
+    weight_total = defaultdict(lambda: ZERO)
+    for a in confirmed:
+        weight_total[a.role_id] += a.percent
+    mine_roles = {a.role_id: a for a in confirmed if a.partner_id == partner.id}
+
     posted = defaultdict(lambda: ZERO)
     for stage_id, s in (AccountEntry.objects.filter(partner=partner, stage__project=project,
                                                     kind=AccountEntry.Kind.CONTRIBUTION)
                         .values("stage_id").annotate(s=Sum("amount")).values_list("stage_id", "s")):
         posted[stage_id] = s or ZERO
-    rows, received, mine = [], ZERO, ZERO
+
+    rows, received, mine, posted_total = [], ZERO, ZERO, ZERO
     for stage in project.stages.exclude(received_date=None).order_by("received_date", "seq"):
         bd = stage_breakdown(stage)
-        parts = [
-            {"role": rs.role, "net": rs.net, "deduct": rs.salary_deduct,
-             "priority": rs.priority, "amount": amt}
-            for rs in bd.roles for p, amt in rs.partners if p.id == partner.id
-        ]
-        amt = posted.get(stage.pk, ZERO)
+        parts = []
+        for rs in bd.roles:
+            a = mine_roles.get(rs.role.id)
+            if a is None:
+                continue
+            total = weight_total[rs.role.id] or ZERO
+            amt = sum((x for p, x in rs.partners if p.id == partner.id), ZERO)
+            parts.append({
+                "role": rs.role, "role_ratio": rs.role.ratio, "percent": a.percent,
+                "weight_total": total, "effective": (a.percent / total) if total else ZERO,
+                "priority": rs.priority, "beyond": rs.gross - rs.priority,
+                "deduct": rs.salary_deduct, "net": rs.net, "amount": amt,
+                "product": factor * rs.role.ratio * ((a.percent / total) if total else ZERO),
+            })
+        got = sum((p["amount"] for p in parts), ZERO)
         rows.append({"stage": stage, "received": stage.received_amount, "base": bd.base,
-                     "within": bd.within_base, "beyond": bd.beyond_base, "posted": amt, "parts": parts})
+                     "within": bd.within_base, "beyond": bd.beyond_base,
+                     "parts": parts, "mine": got, "posted": posted.get(stage.pk, ZERO),
+                     "ratio": (got / stage.received_amount) if stage.received_amount else ZERO})
         received += stage.received_amount
-        mine += amt
-    return {"received": received, "mine": mine,
-            "ratio": (mine / received) if received else ZERO, "rows": rows}
+        mine += got
+        posted_total += posted.get(stage.pk, ZERO)
+
+    out = {"contract": project.contract_amount, "intermediary": project.intermediary_fee,
+           "base_amount": project.base_amount, "factor": factor, "cap": cap,
+           "received": received, "mine": mine, "posted": posted_total,
+           "ratio": (mine / received) if received else ZERO, "rows": rows,
+           "expected": None}
+    if not rows and project.contract_amount:
+        # 还没有到账阶段：按合同额全部回款推演预期占比（与 assignment_shares 一致，不扣人员工资）
+        role_list = list(project.rule.roles.all().order_by("id"))
+        within_base = q2(min(project.contract_amount, cap) * factor) if cap > ZERO else ZERO
+        beyond_base = project.base_amount - within_base
+        within_parts = dict((r.id, amt) for r, amt in split(within_base, [(r, r.ratio) for r in role_list]))
+        parts, exp_mine = [], ZERO
+        for role in role_list:
+            a = mine_roles.get(role.id)
+            if a is None:
+                continue
+            members = [x for x in confirmed if x.role_id == role.id]
+            total = weight_total[role.id] or ZERO
+            role_amount = q2(beyond_base * role.ratio) + within_parts.get(role.id, ZERO)
+            amt = dict((x.partner_id, v) for x, v in split(role_amount, [(x, x.percent) for x in members])).get(
+                partner.id, ZERO)
+            parts.append({"role": role, "role_ratio": role.ratio, "percent": a.percent,
+                          "weight_total": total, "effective": (a.percent / total) if total else ZERO,
+                          "priority": within_parts.get(role.id, ZERO),
+                          "beyond": q2(beyond_base * role.ratio), "deduct": ZERO,
+                          "net": role_amount, "amount": amt,
+                          "product": factor * role.ratio * ((a.percent / total) if total else ZERO)})
+            exp_mine += amt
+        out["expected"] = {"received": project.contract_amount, "mine": exp_mine,
+                           "ratio": (exp_mine / project.contract_amount) if project.contract_amount else ZERO,
+                           "within_base": within_base, "beyond_base": beyond_base,
+                           "parts": parts}
+    return out
 
 
 def project_report(project: Project, people: list[Partner] | None = None) -> dict:

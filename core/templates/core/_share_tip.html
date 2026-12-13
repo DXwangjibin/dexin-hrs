@@ -1,24 +1,48 @@
 {% load ui %}
 <span class="share-cell text-nowrap">
   {% if share.received %}<b class="share-ratio">{{ share.ratio|pct }}</b>{% else %}<span class="text-secondary">—</span>{% endif %}
-  <span class="share-help" role="button" tabindex="0" data-share-tip data-print-hide aria-label="查看占比计算过程">{% icon 'help-circle' 16 %}</span>
+  <span class="share-help" role="button" tabindex="0" data-share-tip data-print-hide aria-label="查看占比推演过程">{% icon 'help-circle' 16 %}</span>
   <template class="share-tip-body">
     <div class="share-tip">
-      <div class="mb-1">统一口径：<b>我的贡献收益 ÷ 项目累计回款</b></div>
-      <div>项目累计回款（已到账）：<b>{{ share.received|money }}</b> 元</div>
-      <div>我的贡献收益（已入账）：<b>{{ share.mine|money }}</b> 元</div>
-      {% if share.received %}
-      <div class="mt-1">占比 = {{ share.mine|amount }} ÷ {{ share.received|amount }} = <b>{{ share.ratio|pct }}</b></div>
-      {% else %}
-      <div class="mt-1 text-secondary">项目还没有到账阶段，暂时算不出占比。</div>
+      <div class="fw-bold mb-1">为什么是这个比例（按分成口径逐步推演）</div>
+
+      <div class="mb-1"><b>① 分配基数系数</b> =（合同额 − 居间费）÷ 合同额
+        =（{{ share.contract|amount }} − {{ share.intermediary|amount }}）÷ {{ share.contract|amount }} = <b>{{ share.factor|pct }}</b></div>
+      {% if share.cap %}
+      <div class="mb-1 text-secondary">优先贡献分配额度 {{ share.cap|amount }}：额度内回款全部归贡献收益（按角色比例归一化、不扣人员工资），超出部分回到比例机制。</div>
       {% endif %}
+
       {% if share.rows %}
-      <div class="mt-2 fw-bold">逐期计算</div>
+      <div class="mb-1"><b>② 逐期推演</b>：到账 × 系数 = 分配基数 → 基数 × 角色比例 = 角色金额 → 角色金额 × 我在该角色的占比 = 我分得</div>
       {% for r in share.rows %}
-      <div class="mt-1">第{{ r.stage.seq }}期（{{ r.stage.received_date|date:"Y-m-d" }}）到账 {{ r.received|amount }} → 分配基数 {{ r.base|amount }} → 我分得 <b>{{ r.posted|amount }}</b>{% for p in r.parts %}；{{ p.role.name }} 可分 {{ p.net|amount }}{% if p.deduct %}（已扣人员工资 {{ p.deduct|amount }}）{% endif %}{% if p.priority %}（含优先额度内 {{ p.priority|amount }}）{% endif %} → 我 {{ p.amount|amount }}{% endfor %}</div>
+      <div class="mt-2">第{{ r.stage.seq }}期（{{ r.stage.received_date|date:"Y-m-d" }}）到账 {{ r.received|amount }} → 分配基数 {{ r.received|amount }} × {{ share.factor|pct }} = <b>{{ r.base|amount }}</b></div>
+      {% for p in r.parts %}
+      <div class="ps-2">{{ p.role.name }}（角色比例 {{ p.role_ratio|pct }}）：
+        {% if r.within %}额度内基数 {{ r.within|amount }} 按角色比例归一化 → {{ p.priority|amount }}；额度外基数 {{ r.beyond|amount }} × {{ p.role_ratio|pct }} = {{ p.beyond|amount }}{% else %}角色金额 = {{ r.base|amount }} × {{ p.role_ratio|pct }} = {{ p.beyond|amount }}{% endif %}{% if p.deduct %} − 人员工资 {{ p.deduct|amount }} = 角色可分 {{ p.net|amount }}{% endif %}</div>
+      <div class="ps-2">我在该角色占 {{ p.effective|pct }}{% if p.weight_total != 1 %}（我的角色内占比 {{ p.percent|pct }} ÷ 该角色已确认成员合计 {{ p.weight_total|pct }}）{% endif %} → 我分得 <b>{{ p.amount|amount }}</b>{% if not share.cap and not p.deduct %}（即 {{ share.factor|pct }} × {{ p.role_ratio|pct }} × {{ p.effective|pct }} = <b>{{ p.product|pct }}</b>）{% endif %}</div>
+      {% empty %}
+      <div class="ps-2 text-secondary">这一期我在该项目没有已确认的角色。</div>
       {% endfor %}
+      <div class="ps-2 text-secondary">本期我分得 {{ r.mine|amount }}，占本期到账 {{ r.ratio|pct }}</div>
+      {% endfor %}
+
+      <div class="mt-2"><b>③ 合计</b>：我分得 {{ share.mine|amount }} ÷ 累计回款 {{ share.received|amount }} = <b>{{ share.ratio|pct }}</b></div>
+      {% if share.posted != share.mine %}
+      <div class="text-secondary">账户已入账 {{ share.posted|amount }}（与推演值的差额来自更正差额等历史流水）。</div>
       {% endif %}
-      <div class="mt-2 text-secondary">“角色内占比”只是同一角色内部的拆分权重（两人各 50% 不代表各拿项目一半）；实际到手按“到账金额 → 分配基数（摊居间费）→ 角色比例 → 角色内占比”逐期计算，未到账阶段不参与。</div>
+      {% elif share.expected %}
+      <div class="mb-1"><b>② 还没有到账阶段</b>，按合同额全部回款推演预期：</div>
+      {% for p in share.expected.parts %}
+      <div class="ps-2">{{ p.role.name }}（角色比例 {{ p.role_ratio|pct }}）：
+        {% if share.expected.within_base %}额度内基数 {{ share.expected.within_base|amount }} 按角色比例归一化 → {{ p.priority|amount }}；额度外基数 {{ share.expected.beyond_base|amount }} × {{ p.role_ratio|pct }} = {{ p.beyond|amount }}{% else %}角色金额 = 分配基数 {{ share.base_amount|amount }} × {{ p.role_ratio|pct }} = {{ p.beyond|amount }}{% endif %}</div>
+      <div class="ps-2">我在该角色占 {{ p.effective|pct }}{% if p.weight_total != 1 %}（我的角色内占比 {{ p.percent|pct }} ÷ 该角色已确认成员合计 {{ p.weight_total|pct }}）{% endif %} → 我分得 <b>{{ p.amount|amount }}</b>{% if not share.cap %}（即 {{ share.factor|pct }} × {{ p.role_ratio|pct }} × {{ p.effective|pct }} = <b>{{ p.product|pct }}</b>）{% endif %}</div>
+      {% empty %}
+      <div class="ps-2 text-secondary">我在该项目还没有已确认的角色。</div>
+      {% endfor %}
+      <div class="mt-2"><b>③ 预期</b>：我分得 {{ share.expected.mine|amount }} ÷ 合同额 {{ share.expected.received|amount }} = <b>{{ share.expected.ratio|pct }}</b>（预期口径不扣人员工资，实际以到账后逐期计算为准）</div>
+      {% endif %}
+
+      <div class="mt-2 text-secondary">「角色内占比」只是同一角色内部的拆分权重，单独看回答不了“我能拿多少”；要乘上角色比例和分配基数系数，才折算成占回款的比例。</div>
     </div>
   </template>
 </span>
