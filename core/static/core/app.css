@@ -84,6 +84,11 @@ body { font-feature-settings: "tnum"; color: var(--ink); }
    本项目的弹窗用 .card 当内容容器，这里补一条恢复，否则弹窗里的按钮和输入框点不动 */
 .modal-dialog > .card { pointer-events: auto; }
 
+/* 月度结算：整页只保留「表头」一条浅色底。表尾合计行与卡片脚注一律白底 + 细线分隔，
+   否则表尾灰带（total-row）和脚注灰带（card-footer）紧挨着叠成条纹，三张卡连起来更乱 */
+.ms-page .card-footer { background: #fff; }
+.ms-page .table tfoot td { background: #fff; font-weight: 600; border-top: 2px solid #d5dce7; }
+
 /* 页签（个人主页） */
 .nav-tabs-clean { border-bottom: 1px solid var(--tblr-border-color); flex-wrap: nowrap; overflow-x: auto; overflow-y: hidden; scrollbar-width: none; }
 .nav-tabs-clean .nav-link { border: 0; border-bottom: 2px solid transparent; color: var(--tblr-secondary); padding: .65rem 1rem; white-space: nowrap; gap: .35rem; display: inline-flex; align-items: center; background: none; }

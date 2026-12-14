@@ -1,6 +1,7 @@
 {% extends "core/base.html" %}
 {% load ui %}
 {% block content %}
+<div class="ms-page">
 {% include "core/_hint.html" with text="每月的固定动作都在本页完成：核对当期回款、录入当期费用、登记当期分配；发对账邮件点右上角“发邮件”。季度分红在左侧菜单“季度结算”里做。" %}
 
 <form method="get" class="card mb-3"><div class="card-body py-2 d-flex flex-wrap align-items-center gap-2 filter-bar">
@@ -8,14 +9,14 @@
   <span class="text-secondary">月</span><input name="month" type="number" class="form-control" min="1" max="12" value="{{ month }}" style="width:80px">
   <button class="btn">{% icon 'search' 18 %}切换</button>
   {% if settled %}<span class="badge bg-green-lt ms-2">所在季度已结算</span>{% endif %}
-  {% if can_edit %}<button type="button" class="btn btn-primary ms-auto" data-bs-toggle="modal" data-bs-target="#mail-modal">{% icon 'mail' 18 %}发邮件</button>{% endif %}
+  {% if can_edit %}<button type="button" class="btn ms-auto" data-bs-toggle="modal" data-bs-target="#mail-modal">{% icon 'mail' 18 %}发邮件</button>{% endif %}
 </div></form>
 
 {% if errors %}<div class="alert alert-danger">{% for e in errors %}<div>{{ e }}</div>{% endfor %}</div>{% endif %}
 
 <div class="row row-cards row-cols-2 row-cols-xl-5 mb-3">
   <div class="col"><div class="card card-sm kpi"><div class="card-body">
-    <div class="d-flex align-items-center mb-2"><div class="subheader mb-0">当期回款</div><span class="kpi-icon bg-green-lt ms-auto">{% icon 'cash' %}</span></div>
+    <div class="d-flex align-items-center mb-2"><div class="subheader mb-0">当期回款</div><span class="kpi-icon bg-blue-lt ms-auto">{% icon 'cash' %}</span></div>
     <div class="h1">{{ receipt_totals.received|money }}</div>
     <div class="text-secondary small">{{ receipts|length }} 笔到账 · 可用于分配的全部资金</div>
   </div></div></div>
@@ -25,17 +26,17 @@
     <div class="text-secondary small">进股东池，季度结算时分红</div>
   </div></div></div>
   <div class="col"><div class="card card-sm kpi"><div class="card-body">
-    <div class="d-flex align-items-center mb-2"><div class="subheader mb-0">归贡献人金额</div><span class="kpi-icon bg-azure-lt ms-auto">{% icon 'users' %}</span></div>
+    <div class="d-flex align-items-center mb-2"><div class="subheader mb-0">归贡献人金额</div><span class="kpi-icon bg-blue-lt ms-auto">{% icon 'users' %}</span></div>
     <div class="h1">{{ receipt_totals.contribution|money }}</div>
     <div class="text-secondary small">已确认分工的贡献人实际分得</div>
   </div></div></div>
   <div class="col"><div class="card card-sm kpi"><div class="card-body">
-    <div class="d-flex align-items-center mb-2"><div class="subheader mb-0">当期费用</div><span class="kpi-icon bg-yellow-lt ms-auto">{% icon 'receipt' %}</span></div>
+    <div class="d-flex align-items-center mb-2"><div class="subheader mb-0">当期费用</div><span class="kpi-icon bg-blue-lt ms-auto">{% icon 'receipt' %}</span></div>
     <div class="h1">{{ expense_total|money }}</div>
     <div class="text-secondary small">{{ expenses|length }} 笔费用 · 含社保公积金预提</div>
   </div></div></div>
   <div class="col"><div class="card card-sm kpi"><div class="card-body">
-    <div class="d-flex align-items-center mb-2"><div class="subheader mb-0">当期可分配金额</div><span class="kpi-icon bg-purple-lt ms-auto">{% icon 'wallet' %}</span></div>
+    <div class="d-flex align-items-center mb-2"><div class="subheader mb-0">当期可分配金额</div><span class="kpi-icon bg-blue-lt ms-auto">{% icon 'wallet' %}</span></div>
     <div class="h1">{{ distributable|money }}</div>
     <div class="text-secondary small">当期回款 − 当期费用</div>
   </div></div></div>
@@ -62,7 +63,7 @@
     </tr>
     {% empty %}<tr><td colspan="{% if has_pending %}8{% else %}7{% endif %}" class="empty">本月没有到账回款</td></tr>{% endfor %}
     </tbody>
-    {% if receipts %}<tfoot><tr class="total-row"><td colspan="3">合计</td>
+    {% if receipts %}<tfoot><tr><td colspan="3">合计</td>
       <td class="num">{{ receipt_totals.received|money }}</td><td class="num">{{ receipt_totals.base|money }}</td>
       <td class="num">{{ receipt_totals.pool|money }}</td><td class="num">{{ receipt_totals.contribution|money }}</td>
       {% if has_pending %}<td class="num">{{ receipt_totals.pending|money }}</td>{% endif %}</tr></tfoot>{% endif %}
@@ -100,7 +101,7 @@
     </tr>
     {% empty %}<tr><td colspan="5" class="empty">本月还没有费用：点“社保基金预提”生成社保公积金，或点“固定费用录入”登记其他费用</td></tr>{% endfor %}
     </tbody>
-    {% if expenses %}<tfoot><tr class="total-row"><td colspan="2">合计</td><td class="num">{{ expense_total|money }}</td><td colspan="2"></td></tr></tfoot>{% endif %}
+    {% if expenses %}<tfoot><tr><td colspan="2">合计</td><td class="num">{{ expense_total|money }}</td><td colspan="2"></td></tr></tfoot>{% endif %}
   </table>
   </div>
   <div class="card-footer text-secondary small">“社保基金预提”按在册参保人头生成本月公司列支的社保、公积金，并从个人账户扣除超额自担部分；可重复执行，只补差额。</div>
@@ -129,7 +130,7 @@
       </tr>
       {% endfor %}
       </tbody>
-      {% if rows %}<tfoot><tr class="total-row"><td>合计</td><td class="num">{{ income_total|money }}</td><td class="num">{{ balance_total|money }}</td>
+      {% if rows %}<tfoot><tr><td>合计</td><td class="num">{{ income_total|money }}</td><td class="num">{{ balance_total|money }}</td>
         {% for t in done_totals %}<td class="num">{% if t %}<span class="small text-secondary">已录 {{ t|amount }}</span>{% endif %}</td>{% endfor %}</tr></tfoot>{% endif %}
     </table>
     </div>
@@ -196,6 +197,7 @@
       {% else %}<div class="modal-body text-secondary">仅 GL 可发送。</div>{% endif %}
     </div>
   </div>
+</div>
 </div>
 {% endblock %}
 {% block scripts %}
