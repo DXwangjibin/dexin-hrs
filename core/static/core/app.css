@@ -85,10 +85,10 @@ body { font-feature-settings: "tnum"; color: var(--ink); }
 .modal-dialog > .card { pointer-events: auto; }
 
 /* 月度结算：板块与表格各用一种底色，靠底色分出「板块 → 板块里的表格」两层，
-   不再靠一串灰带（表尾灰带 + 脚注灰带）去堆层次 */
+   不再靠一串灰带（表尾灰带 + 脚注灰带）去堆层次。
+   板块只保留板块头，没有板块尾行：说明文字和「保存」按钮都收进板块头 */
 .ms-page .section-card { background: #eaf0f7; }
 .ms-page .section-card .card-header { background: transparent; border-bottom-color: #d9e1ec; }
-.ms-page .section-card .card-footer { background: transparent; }
 .ms-page .table-frame {
   /* 上边距不能省：表格贴着板块头的分隔线时，板块底色露不出来，两层又粘在一起 */
   margin: 1rem;
