@@ -1,89 +1,208 @@
 {% extends "core/base.html" %}
 {% load ui %}
 {% block content %}
-{% include "core/_hint.html" with text="每月的固定动作都在本页完成：核销实际支出、计提社保公积金、发送对账邮件。季度分红在左侧菜单“季度结算”里做。" %}
+{% include "core/_hint.html" with text="每月的固定动作都在本页完成：核对当期回款、录入当期费用、登记当期分配；发对账邮件点右上角“发邮件”。季度分红在左侧菜单“季度结算”里做。" %}
+
 <form method="get" class="card mb-3"><div class="card-body py-2 d-flex flex-wrap align-items-center gap-2 filter-bar">
   <span class="text-secondary">年</span><input name="year" type="number" class="form-control" value="{{ year }}" style="width:100px">
   <span class="text-secondary">月</span><input name="month" type="number" class="form-control" min="1" max="12" value="{{ month }}" style="width:80px">
   <button class="btn">{% icon 'search' 18 %}切换</button>
   {% if settled %}<span class="badge bg-green-lt ms-2">所在季度已结算</span>{% endif %}
+  {% if can_edit %}<button type="button" class="btn btn-primary ms-auto" data-bs-toggle="modal" data-bs-target="#mail-modal">{% icon 'mail' 18 %}发邮件</button>{% endif %}
 </div></form>
 
 {% if errors %}<div class="alert alert-danger">{% for e in errors %}<div>{{ e }}</div>{% endfor %}</div>{% endif %}
 
+<div class="row row-cards row-cols-2 row-cols-xl-5 mb-3">
+  <div class="col"><div class="card card-sm kpi"><div class="card-body">
+    <div class="d-flex align-items-center mb-2"><div class="subheader mb-0">当期回款</div><span class="kpi-icon bg-green-lt ms-auto">{% icon 'cash' %}</span></div>
+    <div class="h1">{{ receipt_totals.received|money }}</div>
+    <div class="text-secondary small">{{ receipts|length }} 笔到账 · 可用于分配的全部资金</div>
+  </div></div></div>
+  <div class="col"><div class="card card-sm kpi"><div class="card-body">
+    <div class="d-flex align-items-center mb-2"><div class="subheader mb-0">归股东金额</div><span class="kpi-icon bg-blue-lt ms-auto">{% icon 'building-bank' %}</span></div>
+    <div class="h1">{{ receipt_totals.pool|money }}</div>
+    <div class="text-secondary small">进股东池，季度结算时分红</div>
+  </div></div></div>
+  <div class="col"><div class="card card-sm kpi"><div class="card-body">
+    <div class="d-flex align-items-center mb-2"><div class="subheader mb-0">归贡献人金额</div><span class="kpi-icon bg-azure-lt ms-auto">{% icon 'users' %}</span></div>
+    <div class="h1">{{ receipt_totals.contribution|money }}</div>
+    <div class="text-secondary small">已确认分工的贡献人实际分得</div>
+  </div></div></div>
+  <div class="col"><div class="card card-sm kpi"><div class="card-body">
+    <div class="d-flex align-items-center mb-2"><div class="subheader mb-0">当期费用</div><span class="kpi-icon bg-yellow-lt ms-auto">{% icon 'receipt' %}</span></div>
+    <div class="h1">{{ expense_total|money }}</div>
+    <div class="text-secondary small">{{ expenses|length }} 笔费用 · 含社保公积金预提</div>
+  </div></div></div>
+  <div class="col"><div class="card card-sm kpi"><div class="card-body">
+    <div class="d-flex align-items-center mb-2"><div class="subheader mb-0">当期可分配金额</div><span class="kpi-icon bg-purple-lt ms-auto">{% icon 'wallet' %}</span></div>
+    <div class="h1">{{ distributable|money }}</div>
+    <div class="text-secondary small">当期回款 − 当期费用</div>
+  </div></div></div>
+</div>
+
 <div class="card mb-3">
-  <div class="card-header"><h3 class="card-title">{% icon 'wallet' 18 %} 支出核销</h3>
-    <div class="card-subtitle ms-2">录入本月实际发给每人的金额，保存后从个人账户扣减；“本月已录”是该月已录入的累计数，避免重复录入</div></div>
-  {% if can_edit %}
-  <form method="post" onsubmit="return confirm('确认录入本月支出？保存后将从个人账户扣减，录错需另做调整。')">{% csrf_token %}
+  <div class="card-header"><h3 class="card-title">{% icon 'cash' 18 %} 当期回款</h3>
+    <div class="card-subtitle ms-2">{{ year }}年{{ month }}月实际到账的回款，按分配规则拆成归股东金额与归贡献人金额</div></div>
+  <div class="table-responsive">
+  <table class="table table-vcenter card-table">
+    <thead><tr><th>项目</th><th>阶段</th><th>到账日期</th><th class="num">实际回款</th><th class="num">分配基数</th>
+      <th class="num">归股东金额</th><th class="num">归贡献人金额</th>{% if has_pending %}<th class="num">暂挂待认领</th>{% endif %}</tr></thead>
+    <tbody>
+    {% for r in receipts %}
+    <tr>
+      <td>{{ r.stage.project.code }} {{ r.stage.project.name }}</td>
+      <td class="text-nowrap">第 {{ r.stage.seq }} 期{% if r.stage.name %} {{ r.stage.name }}{% endif %}</td>
+      <td class="text-nowrap">{{ r.stage.received_date|date:"Y-m-d" }}</td>
+      <td class="num">{{ r.received|money }}</td>
+      <td class="num">{{ r.base|money }}</td>
+      <td class="num">{{ r.pool|money }}</td>
+      <td class="num">{{ r.contribution|money }}</td>
+      {% if has_pending %}<td class="num">{{ r.pending|money }}</td>{% endif %}
+    </tr>
+    {% empty %}<tr><td colspan="{% if has_pending %}8{% else %}7{% endif %}" class="empty">本月没有到账回款</td></tr>{% endfor %}
+    </tbody>
+    {% if receipts %}<tfoot><tr class="total-row"><td colspan="3">合计</td>
+      <td class="num">{{ receipt_totals.received|money }}</td><td class="num">{{ receipt_totals.base|money }}</td>
+      <td class="num">{{ receipt_totals.pool|money }}</td><td class="num">{{ receipt_totals.contribution|money }}</td>
+      {% if has_pending %}<td class="num">{{ receipt_totals.pending|money }}</td>{% endif %}</tr></tfoot>{% endif %}
+  </table>
+  </div>
+  <div class="card-footer text-secondary small">分配基数 = 实际回款摊掉居间费后的金额；归股东金额 = 分配基数 × 股东比例（含尚未认领角色并入的金额）；归贡献人金额 = 已确认分工的贡献人实际分得的金额。优先贡献额度内无人认领的角色金额暂挂待认领，不计入两者。</div>
+</div>
+
+<div class="card mb-3">
+  <div class="card-header"><h3 class="card-title">{% icon 'receipt' 18 %} 当期费用</h3>
+    <div class="card-subtitle ms-2">{{ year }}年{{ month }}月公司列支的费用；修改或删除请到左侧菜单“固定费用”</div>
+    <div class="card-actions d-flex flex-wrap align-items-center gap-2">
+      {% if social_done %}<span class="badge bg-green-lt">社保已预提</span>{% else %}<span class="badge bg-yellow-lt">社保未预提</span>{% endif %}
+      {% if can_edit %}
+      <form method="post" class="d-inline">{% csrf_token %}
+        <input type="hidden" name="action" value="social">
+        <input type="hidden" name="year" value="{{ year }}"><input type="hidden" name="month" value="{{ month }}">
+        <button class="btn">{% icon 'coin' 18 %}社保基金预提</button>
+      </form>
+      <button type="button" class="btn" data-bs-toggle="modal" data-bs-target="#expense-modal">{% icon 'plus' 18 %}固定费用录入</button>
+      {% endif %}
+    </div>
+  </div>
+  <div class="table-responsive">
+  <table class="table table-vcenter card-table">
+    <thead><tr><th>日期</th><th>类别</th><th class="num">金额</th><th>说明</th><th>来源</th></tr></thead>
+    <tbody>
+    {% for e in expenses %}
+    <tr>
+      <td class="text-nowrap">{{ e.date|date:"Y-m-d" }}</td>
+      <td>{{ e.get_category_display }}</td>
+      <td class="num">{{ e.amount|money }}</td>
+      <td class="text-secondary">{{ e.note }}</td>
+      <td>{% if e.auto %}<span class="badge bg-secondary-lt">系统生成</span>{% else %}手工录入{% endif %}</td>
+    </tr>
+    {% empty %}<tr><td colspan="5" class="empty">本月还没有费用：点“社保基金预提”生成社保公积金，或点“固定费用录入”登记其他费用</td></tr>{% endfor %}
+    </tbody>
+    {% if expenses %}<tfoot><tr class="total-row"><td colspan="2">合计</td><td class="num">{{ expense_total|money }}</td><td colspan="2"></td></tr></tfoot>{% endif %}
+  </table>
+  </div>
+  <div class="card-footer text-secondary small">“社保基金预提”按在册参保人头生成本月公司列支的社保、公积金，并从个人账户扣除超额自担部分；可重复执行，只补差额。</div>
+</div>
+
+<div class="card mb-3">
+  <div class="card-header"><h3 class="card-title">{% icon 'wallet' 18 %} 当期分配</h3>
+    <div class="card-subtitle ms-2">当期可分配金额 <b>{{ distributable|money }}</b>（当期回款 − 当期费用）；录入后从个人账户扣减，“本月已录”是该月已录入的累计数，避免重复录入</div></div>
+  {% if can_edit %}<form method="post" onsubmit="return confirm('确认登记当期分配？保存后将从个人账户扣减，录错需另做调整。')">{% csrf_token %}
     <input type="hidden" name="year" value="{{ year }}"><input type="hidden" name="month" value="{{ month }}">
     <div class="card-body border-bottom d-flex flex-wrap gap-2 align-items-center filter-bar">
       <span class="text-secondary">支出日期</span><input type="date" class="form-control" name="date" value="{{ date|date:'Y-m-d' }}">
       <span class="text-secondary">说明</span><input name="note" class="form-control" style="min-width:240px" placeholder="{{ year }}-{{ month|stringformat:'02d' }} 实际支出">
-    </div>
+    </div>{% endif %}
     <div class="table-responsive">
     <table class="table table-vcenter card-table table-edit">
-      <thead><tr><th>姓名</th><th class="num">当前余额</th>{% for k in kinds %}<th>{{ k }}<div class="small fw-normal">本月已录</div></th>{% endfor %}</tr></thead>
+      <thead><tr><th>姓名</th><th class="num">当期收益金额<div class="small fw-normal">本月已入账</div></th><th class="num">当期余额</th>
+        {% for k in kinds %}<th>{{ k }}<div class="small fw-normal">本月已录</div></th>{% endfor %}</tr></thead>
       <tbody>
       {% for r in rows %}
-      <tr><td><b>{{ r.partner }}</b></td><td class="num">{{ r.balance|money }}</td>
+      <tr><td><b>{{ r.partner }}</b></td><td class="num">{{ r.income|money }}</td><td class="num">{{ r.balance|money }}</td>
         {% for key in kind_keys %}{% with done=r.done|slice:forloop.counter|last %}
-        <td><input name="{{ r.partner.pk }}-{{ key }}" inputmode="decimal" class="form-control form-control-sm text-end" placeholder="0.00">{% if done %}<div class="small text-secondary text-end mt-1">已录 {{ done|amount }}</div>{% endif %}</td>
+        <td>{% if can_edit %}<input name="{{ r.partner.pk }}-{{ key }}" inputmode="decimal" class="form-control form-control-sm text-end" placeholder="0.00">{% endif %}
+          {% if done %}<div class="small text-secondary text-end mt-1">已录 {{ done|amount }}</div>{% endif %}</td>
         {% endwith %}{% endfor %}
       </tr>
       {% endfor %}
       </tbody>
+      {% if rows %}<tfoot><tr class="total-row"><td>合计</td><td class="num">{{ income_total|money }}</td><td class="num">{{ balance_total|money }}</td>
+        {% for t in done_totals %}<td class="num">{% if t %}<span class="small text-secondary">已录 {{ t|amount }}</span>{% endif %}</td>{% endfor %}</tr></tfoot>{% endif %}
     </table>
     </div>
-    <div class="card-footer"><button class="btn btn-primary">{% icon 'check' 18 %}保存本月支出</button></div>
-  </form>
-  {% else %}
-  <div class="card-body text-secondary">仅 GL 可录入。</div>
-  {% endif %}
+  {% if can_edit %}<div class="card-footer"><button class="btn btn-primary">{% icon 'check' 18 %}保存当期分配</button></div></form>
+  {% else %}<div class="card-footer text-secondary">仅 GL 可录入。</div>{% endif %}
 </div>
 
-<div class="card mb-3">
-  <div class="card-header"><h3 class="card-title">{% icon 'coin' 18 %} 社保公积金计提</h3>
-    {% if social_done %}<span class="badge bg-green-lt ms-2">已计提</span>{% else %}<span class="badge bg-yellow-lt ms-2">未计提</span>{% endif %}</div>
-  <div class="card-body text-secondary">按在册参保人头生成本月公司列支的社保、公积金费用，并从个人账户扣除超额自担部分。可重复执行，只补差额。</div>
-  <div class="card-footer">
-    {% if can_edit %}
-    <form method="post">{% csrf_token %}
-      <input type="hidden" name="action" value="social">
-      <input type="hidden" name="year" value="{{ year }}"><input type="hidden" name="month" value="{{ month }}">
-      <button class="btn btn-primary">计提 {{ year }}年{{ month }}月</button>
-    </form>
-    {% else %}<span class="text-secondary small">仅 GL 可执行</span>{% endif %}
-  </div>
-</div>
-
-<div class="card mb-3">
-  <div class="card-header"><h3 class="card-title">{% icon 'mail' 18 %} 对账邮件</h3></div>
-  <div class="card-body">
-    <div class="alert alert-info mb-3">每月 {{ cfg.statement_day }} 号由定时任务自动发送上月对账表（含账户流水 Excel 附件），已成功发送的不会重复发。
-      当前 SMTP：{% if smtp.host %}<b>{{ smtp.host }}</b>（来源：{{ smtp.source }}，发件人 {{ smtp.from_email }}）{% else %}<span class="amt-neg">未配置</span>，请在左侧菜单“系统参数”中填写{% endif %}。</div>
-    {% if can_edit %}
-    <form method="post" onsubmit="return confirm('确认发送对账表邮件？将立即发给所选收件人。')">{% csrf_token %}
-      <input type="hidden" name="action" value="statements">
-      <input type="hidden" name="year" value="{{ year }}"><input type="hidden" name="month" value="{{ month }}">
-      <div class="d-flex flex-wrap align-items-center gap-2 filter-bar mb-3">
-        <span class="text-secondary">年</span><input name="mail_year" type="number" class="form-control" value="{{ mail_year }}" style="width:100px">
-        <span class="text-secondary">月</span><input name="mail_month" type="number" class="form-control" min="1" max="12" value="{{ mail_month }}" style="width:80px">
-        <label class="form-check form-check-inline ms-2 mb-0"><input class="form-check-input" type="checkbox" name="force" value="1"><span class="form-check-label">已发送过的也重发</span></label>
+<div class="modal modal-blur fade" id="expense-modal" tabindex="-1" aria-hidden="true">
+  <div class="modal-dialog modal-dialog-centered" role="document">
+    <div class="card modal-content">
+      <div class="modal-header">
+        <h5 class="modal-title">{% icon 'receipt' 18 %} 固定费用录入</h5>
+        <button type="button" class="btn-close" data-bs-dismiss="modal" aria-label="关闭"></button>
       </div>
-      <div class="form-label">收件人 <span class="text-secondary fw-normal">（不选 = 全部有邮箱的在职人员）</span></div>
-      <div>{% for p in mail_people %}<label class="form-check form-check-inline"><input class="form-check-input" type="checkbox" name="partner" value="{{ p.pk }}" {% if not p.email %}disabled{% endif %}><span class="form-check-label">{{ p }}{% if not p.email %}<span class="text-secondary">（无邮箱）</span>{% endif %}</span></label>{% endfor %}</div>
-      <div class="mt-3"><button class="btn btn-primary">{% icon 'send' 18 %}发送</button></div>
-    </form>
-    {% else %}<div class="text-secondary">仅 GL 可发送。</div>{% endif %}
+      <form method="post">{% csrf_token %}
+        <input type="hidden" name="action" value="expense">
+        <input type="hidden" name="year" value="{{ year }}"><input type="hidden" name="month" value="{{ month }}">
+        <div class="modal-body">{% include "core/_fields.html" with form=expense_form %}</div>
+        <div class="modal-footer">
+          <button type="button" class="btn" data-bs-dismiss="modal">取消</button>
+          <button class="btn btn-primary">{% icon 'check' 18 %}保存</button>
+        </div>
+      </form>
+    </div>
   </div>
-  <div class="table-responsive"><table class="table table-vcenter card-table">
-    <thead><tr><th>时间</th><th>人员</th><th>月份</th><th>邮箱</th><th>结果</th></tr></thead>
-    <tbody>
-    {% for l in logs %}<tr><td class="text-secondary">{{ l.sent_at|date:"Y-m-d H:i" }}</td><td>{{ l.partner }}</td><td>{{ l.year }}-{{ l.month|stringformat:"02d" }}</td><td>{{ l.email }}</td>
-      <td>{% if l.ok %}<span class="badge bg-green-lt">成功</span>{% else %}<span class="badge bg-red-lt">失败</span> <span class="text-danger small">{{ l.error|truncatechars:80 }}</span>{% endif %}</td></tr>
-    {% empty %}<tr><td colspan="5" class="empty">暂无</td></tr>{% endfor %}
-    </tbody>
-  </table></div>
 </div>
+
+<div class="modal modal-blur fade" id="mail-modal" tabindex="-1" aria-hidden="true">
+  <div class="modal-dialog modal-lg modal-dialog-centered" role="document">
+    <div class="card modal-content">
+      <div class="modal-header">
+        <h5 class="modal-title">{% icon 'mail' 18 %} 发送对账邮件</h5>
+        <button type="button" class="btn-close" data-bs-dismiss="modal" aria-label="关闭"></button>
+      </div>
+      {% if can_edit %}
+      <form method="post" onsubmit="return confirm('确认发送对账表邮件？将立即发给所选收件人。')">{% csrf_token %}
+        <input type="hidden" name="action" value="statements">
+        <input type="hidden" name="year" value="{{ year }}"><input type="hidden" name="month" value="{{ month }}">
+        <div class="modal-body">
+          <div class="alert alert-info mb-3">每月 {{ cfg.statement_day }} 号由定时任务自动发送上月对账表（含账户流水 Excel 附件），已成功发送的不会重复发。
+            当前 SMTP：{% if smtp.host %}<b>{{ smtp.host }}</b>（来源：{{ smtp.source }}，发件人 {{ smtp.from_email }}）{% else %}<span class="amt-neg">未配置</span>，请在左侧菜单“系统参数”中填写{% endif %}。</div>
+          <div class="d-flex flex-wrap align-items-center gap-2 filter-bar mb-3">
+            <span class="text-secondary">年</span><input name="mail_year" type="number" class="form-control" value="{{ mail_year }}" style="width:100px">
+            <span class="text-secondary">月</span><input name="mail_month" type="number" class="form-control" min="1" max="12" value="{{ mail_month }}" style="width:80px">
+            <label class="form-check form-check-inline ms-2 mb-0"><input class="form-check-input" type="checkbox" name="force" value="1"><span class="form-check-label">已发送过的也重发</span></label>
+          </div>
+          <div class="form-label">收件人 <span class="text-secondary fw-normal">（不选 = 全部有邮箱的在职人员）</span></div>
+          <div>{% for p in mail_people %}<label class="form-check form-check-inline"><input class="form-check-input" type="checkbox" name="partner" value="{{ p.pk }}" {% if not p.email %}disabled{% endif %}><span class="form-check-label">{{ p }}{% if not p.email %}<span class="text-secondary">（无邮箱）</span>{% endif %}</span></label>{% endfor %}</div>
+          <div class="form-label mt-3">发送记录</div>
+          <div class="table-responsive"><table class="table table-vcenter card-table">
+            <thead><tr><th>时间</th><th>人员</th><th>月份</th><th>邮箱</th><th>结果</th></tr></thead>
+            <tbody>
+            {% for l in logs %}<tr><td class="text-secondary">{{ l.sent_at|date:"Y-m-d H:i" }}</td><td>{{ l.partner }}</td><td>{{ l.year }}-{{ l.month|stringformat:"02d" }}</td><td>{{ l.email }}</td>
+              <td>{% if l.ok %}<span class="badge bg-green-lt">成功</span>{% else %}<span class="badge bg-red-lt">失败</span> <span class="text-danger small">{{ l.error|truncatechars:80 }}</span>{% endif %}</td></tr>
+            {% empty %}<tr><td colspan="5" class="empty">暂无</td></tr>{% endfor %}
+            </tbody>
+          </table></div>
+        </div>
+        <div class="modal-footer">
+          <button type="button" class="btn" data-bs-dismiss="modal">关闭</button>
+          <button class="btn btn-primary">{% icon 'send' 18 %}发送</button>
+        </div>
+      </form>
+      {% else %}<div class="modal-body text-secondary">仅 GL 可发送。</div>{% endif %}
+    </div>
+  </div>
+</div>
+{% endblock %}
+{% block scripts %}
+{% if open_expense %}<script>
+  document.addEventListener('DOMContentLoaded', function () {
+    var btn = document.querySelector('[data-bs-target="#expense-modal"]');
+    if (btn) { btn.click(); }
+  });
+</script>{% endif %}
 {% endblock %}

@@ -173,10 +173,28 @@ class ParticipateTest(TestCase):
         self.client.force_login(self.gl)
         r = self.client.get(reverse("monthly_settlement"), {"year": 2026, "month": 8})
         self.assertEqual(r.status_code, 200)
-        self.assertContains(r, "社保公积金计提")
+        self.assertContains(r, "社保基金预提")
+        self.assertContains(r, "固定费用录入")
+        self.assertContains(r, "当期回款")
+        self.assertContains(r, "当期分配")
         before = FixedExpense.objects.filter(auto=True).count()
         self.client.post(reverse("monthly_settlement"), {"action": "social", "year": 2026, "month": 8})
         self.assertGreater(FixedExpense.objects.filter(auto=True).count(), before)
+
+    def test_monthly_fixed_expense_entry(self):
+        """当期费用里的“固定费用录入”：只收所选月份内的费用，日期越界不落库并回到弹窗。"""
+        self.client.force_login(self.gl)
+        url = reverse("monthly_settlement")
+        r = self.client.post(url, {"action": "expense", "year": 2026, "month": 8, "date": "2026-08-15",
+                                   "category": "rent", "amount": "1200", "note": "8月房租"})
+        self.assertEqual(r.status_code, 302)
+        e = FixedExpense.objects.get(date=dt.date(2026, 8, 15), category="rent")
+        self.assertEqual((e.amount, e.auto, e.note), (D("1200"), False, "8月房租"))
+        r = self.client.post(url, {"action": "expense", "year": 2026, "month": 8, "date": "2026-09-01",
+                                   "category": "rent", "amount": "1200"})
+        self.assertEqual(r.status_code, 200)
+        self.assertContains(r, "费用日期应在 2026年8月 内")
+        self.assertFalse(FixedExpense.objects.filter(date=dt.date(2026, 9, 1), category="rent").exists())
 
     def test_partner_cannot_run_monthly_social(self):
         self.client.force_login(self.ww_u)

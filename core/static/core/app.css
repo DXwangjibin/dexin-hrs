@@ -80,6 +80,10 @@ body { font-feature-settings: "tnum"; color: var(--ink); }
 .form-hint { font-size: .8rem; }
 .filter-bar .form-control, .filter-bar .form-select { width: auto; display: inline-block; }
 
+/* 弹窗：Tabler 把 .modal-dialog 设为 pointer-events:none，只在 .modal-content 上恢复；
+   本项目的弹窗用 .card 当内容容器，这里补一条恢复，否则弹窗里的按钮和输入框点不动 */
+.modal-dialog > .card { pointer-events: auto; }
+
 /* 页签（个人主页） */
 .nav-tabs-clean { border-bottom: 1px solid var(--tblr-border-color); flex-wrap: nowrap; overflow-x: auto; overflow-y: hidden; scrollbar-width: none; }
 .nav-tabs-clean .nav-link { border: 0; border-bottom: 2px solid transparent; color: var(--tblr-secondary); padding: .65rem 1rem; white-space: nowrap; gap: .35rem; display: inline-flex; align-items: center; background: none; }
