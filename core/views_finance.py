@@ -269,6 +269,9 @@ class MonthlySettlement(LoginRequiredMixin, View):
             "has_pending": any(r["pending"] for r in receipts),
             "expenses": expenses, "expense_total": expense_total,
             "distributable": receipt_totals["received"] - expense_total,
+            # 当月费用超过当月回款时，把超出部分单独给出：页面要说明这部分由股东池/公司账户承担，
+            # 否则「当期可分配金额」出现负数会被误读成算错了
+            "expense_over": max(zero, expense_total - receipt_totals["received"]),
             "expense_form": expense_form or core_forms.FixedExpenseForm(
                 initial={"date": today if start <= today <= last else last}),
             "open_expense": open_expense,

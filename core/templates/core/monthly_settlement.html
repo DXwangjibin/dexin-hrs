@@ -38,7 +38,7 @@
   <div class="col"><div class="card card-sm kpi"><div class="card-body">
     <div class="d-flex align-items-center mb-2"><div class="subheader mb-0">当期可分配金额</div><span class="kpi-icon bg-blue-lt ms-auto">{% icon 'wallet' %}</span></div>
     <div class="h1">{{ distributable|money }}</div>
-    <div class="text-secondary small">当期回款 − 当期费用</div>
+    <div class="text-secondary small">{% if expense_over %}当月费用超出回款 {{ expense_over|money }}，由股东池承担{% else %}当期回款 − 当期费用{% endif %}</div>
   </div></div></div>
 </div>
 
@@ -109,7 +109,7 @@
 
 <div class="card mb-3">
   <div class="card-header"><h3 class="card-title">{% icon 'wallet' 18 %} 当期分配</h3>
-    <div class="card-subtitle ms-2">当期可分配金额 <b>{{ distributable|money }}</b>（当期回款 − 当期费用）；录入后从个人账户扣减，“本月已录”是该月已录入的累计数，避免重复录入</div></div>
+    <div class="card-subtitle ms-2">当期可分配金额 <b>{{ distributable|money }}</b>（当期回款 − 当期费用）{% if expense_over %}，当月费用超出回款的部分由股东池承担{% endif %}；录入后从个人账户扣减，“本月已录”是该月已录入的累计数，避免重复录入</div></div>
   {% if can_edit %}<form method="post" onsubmit="return confirm('确认登记当期分配？保存后将从个人账户扣减，录错需另做调整。')">{% csrf_token %}
     <input type="hidden" name="year" value="{{ year }}"><input type="hidden" name="month" value="{{ month }}">
     <div class="card-body border-bottom d-flex flex-wrap gap-2 align-items-center filter-bar">
@@ -118,7 +118,7 @@
     </div>{% endif %}
     <div class="table-responsive">
     <table class="table table-vcenter card-table table-edit">
-      <thead><tr><th>姓名</th><th class="num">当期收益金额<div class="small fw-normal">本月已入账</div></th><th class="num">当期余额</th>
+      <thead><tr><th>姓名</th><th class="num">当期收益金额<div class="small fw-normal">本月已入账</div></th><th class="num">当期余额<div class="small fw-normal">账户当前余额</div></th>
         {% for k in kinds %}<th>{{ k }}<div class="small fw-normal">本月已录</div></th>{% endfor %}</tr></thead>
       <tbody>
       {% for r in rows %}
