@@ -90,7 +90,8 @@ body { font-feature-settings: "tnum"; color: var(--ink); }
 .ms-page .section-card .card-header { background: transparent; border-bottom-color: #d9e1ec; }
 .ms-page .section-card .card-footer { background: transparent; }
 .ms-page .table-frame {
-  margin: 0 1rem 1rem;
+  /* 上边距不能省：表格贴着板块头的分隔线时，板块底色露不出来，两层又粘在一起 */
+  margin: 1rem;
   background: #fff;
   border: 1px solid #dfe5ee;
   border-radius: 6px;
