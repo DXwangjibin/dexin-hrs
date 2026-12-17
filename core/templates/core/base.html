@@ -143,11 +143,11 @@
   <div class="page-wrapper">
     <div class="page-body">
       <div class="container-xl">
-        {% for m in messages %}
+        <div id="pageMessages">{% for m in messages %}
         <div class="alert {% if m.tags == 'error' %}alert-danger{% elif m.tags == 'info' %}alert-info{% else %}alert-success{% endif %} alert-dismissible" role="alert">
           {{ m }}<a class="btn-close" data-bs-dismiss="alert" aria-label="关闭"></a>
         </div>
-        {% endfor %}
+        {% endfor %}</div>
         {% block content %}{% endblock %}
       </div>
     </div>
@@ -196,6 +196,46 @@
   });
   modalEl.addEventListener('hidden.bs.modal', function () { history.replaceState(null, '', clean); });
   trigger.click();
+})();
+
+/* 面板弹窗内表单异步提交：POST 当前地址，取响应里的新面板替换弹窗内容并同步页面提示，
+   提交后不整页刷新（成员添加/移除、面板内保存等原地更新）。响应不含面板时（保存后跳回
+   列表、登录失效等）自动退回整页跳转。 */
+(function () {
+  var box = document.getElementById('panelModalContent');
+  if (!box) return;
+  box.addEventListener('submit', function (e) {
+    var form = e.target;
+    if (!(form && form.tagName === 'FORM')) return;
+    e.preventDefault();
+    if (form.dataset.submitting) return;
+    form.dataset.submitting = '1';
+    var btns = form.querySelectorAll('button[type=submit], button:not([type])');
+    btns.forEach(function (b) { b.disabled = true; });
+    fetch(window.location.href, {
+      method: 'POST', body: new FormData(form), credentials: 'same-origin',
+      headers: { 'X-Requested-With': 'XMLHttpRequest' }
+    }).then(function (r) {
+      if (!r.ok) throw new Error('HTTP ' + r.status);
+      return r.text().then(function (html) { return { html: html, url: r.url }; });
+    }).then(function (res) {
+      var doc = new DOMParser().parseFromString(res.html, 'text/html');
+      var fresh = doc.querySelector('[data-panel-modal]');
+      if (!fresh) { window.location.href = res.url || window.location.href; return; }
+      var liveMessages = document.getElementById('pageMessages');
+      var freshMessages = doc.getElementById('pageMessages');
+      if (liveMessages && freshMessages) liveMessages.innerHTML = freshMessages.innerHTML;
+      var node = document.importNode(fresh, true);
+      var old = box.querySelector('[data-panel-modal]');
+      if (old) old.replaceWith(node); else box.appendChild(node);
+      node.querySelectorAll('.card-body, form').forEach(function (el) { el.scrollTop = 0; });
+    }).catch(function () {
+      window.location.reload();
+    }).finally(function () {
+      delete form.dataset.submitting;
+      btns.forEach(function (b) { b.disabled = false; });
+    });
+  });
 })();
 
 /* 侧边栏手风琴：打开一组时自动收起其它已展开组，避免小屏菜单过长 */
