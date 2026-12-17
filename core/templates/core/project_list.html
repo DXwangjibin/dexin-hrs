@@ -120,60 +120,66 @@
 <div class="card mb-3" data-panel-modal><div class="card-status-top bg-primary"></div>
   <div class="card-header"><h3 class="card-title">项目成员：{{ object.code }} {{ object.name }}</h3>
     <div class="card-actions"><a class="btn btn-sm" href="{{ request.path }}">关闭</a></div></div>
-  <div class="card-body">
-    {% if hint %}{% include "core/_hint.html" with text=hint %}{% endif %}
-    <div class="table-responsive">
-    <table class="table table-vcenter card-table">
-      <thead><tr><th>角色</th><th>人员</th><th class="num">角色内占比</th><th class="w-1 text-end">操作</th></tr></thead>
-      <tbody>
-      {% for a in members %}
-      <tr>
-        <td>{{ a.role.name }}</td>
-        <td>{{ a.partner }}</td>
-        <td class="num">{{ a.percent|pct }}</td>
-        <td class="text-end">
-          <form method="post" class="d-inline">{% csrf_token %}
-            <input type="hidden" name="action" value="member_remove"><input type="hidden" name="pk" value="{{ object.pk }}">
-            <input type="hidden" name="assignment" value="{{ a.pk }}">
-            <button class="btn btn-sm btn-outline-danger">{% icon 'trash' 16 %}移除</button>
-          </form>
-        </td>
-      </tr>
-      {% empty %}<tr><td colspan="4" class="empty">暂无成员</td></tr>{% endfor %}
-      </tbody>
-    </table>
+  <div class="card-body members-layout">
+    <div class="members-main">
+      <h3 class="card-title mb-2">{% icon 'users' 18 %}已分配成员 <span class="badge bg-blue-lt ms-1">{{ members|length }}</span></h3>
+      <div class="table-responsive members-list">
+      <table class="table table-vcenter card-table">
+        <thead><tr><th>角色</th><th>人员</th><th class="num">角色内占比</th><th class="w-1 text-end">操作</th></tr></thead>
+        <tbody>
+        {% for a in members %}
+        <tr>
+          <td>{{ a.role.name }}</td>
+          <td>{{ a.partner }}</td>
+          <td class="num">{{ a.percent|pct }}</td>
+          <td class="text-end">
+            <form method="post" class="d-inline">{% csrf_token %}
+              <input type="hidden" name="action" value="member_remove"><input type="hidden" name="pk" value="{{ object.pk }}">
+              <input type="hidden" name="assignment" value="{{ a.pk }}">
+              <button class="btn btn-sm btn-outline-danger">{% icon 'trash' 16 %}移除</button>
+            </form>
+          </td>
+        </tr>
+        {% empty %}<tr><td colspan="4" class="empty">暂无成员，请在下方「添加成员」录入</td></tr>{% endfor %}
+        </tbody>
+      </table>
+      </div>
+      <form method="post" class="members-add">{% csrf_token %}
+        <input type="hidden" name="action" value="member_add"><input type="hidden" name="pk" value="{{ object.pk }}">
+        <h3 class="card-title mb-3">{% icon 'user-plus' 18 %}添加成员</h3>
+        <div class="members-add-row">
+          <div class="members-add-field">
+            <label class="form-label required" for="{{ member_form.role.id_for_label }}">{{ member_form.role.label }}</label>{{ member_form.role|bs }}
+            {% if member_form.role.errors %}<div class="invalid-feedback d-block">{% for e in member_form.role.errors %}{{ e }} {% endfor %}</div>{% endif %}
+          </div>
+          <div class="members-add-field">
+            <label class="form-label required" for="{{ member_form.partner.id_for_label }}">{{ member_form.partner.label }}</label>{{ member_form.partner|bs }}
+            {% if member_form.partner.errors %}<div class="invalid-feedback d-block">{% for e in member_form.partner.errors %}{{ e }} {% endfor %}</div>{% endif %}
+          </div>
+          <div class="members-add-field members-add-percent">
+            <label class="form-label required" for="{{ member_form.percent.id_for_label }}">{{ member_form.percent.label }}</label>{{ member_form.percent|bs }}
+            {% if member_form.percent.errors %}<div class="invalid-feedback d-block">{% for e in member_form.percent.errors %}{{ e }} {% endfor %}</div>{% endif %}
+          </div>
+          <div class="members-add-action"><button class="btn btn-primary w-100">{% icon 'plus' 18 %}添加</button></div>
+        </div>
+        {% if hint %}<div class="text-secondary small mt-2 members-hint">{% icon 'info-circle' 14 %} {{ hint }}</div>{% endif %}
+      </form>
     </div>
+    <aside class="members-side">
+      <div class="subheader mb-2">角色分配额度</div>
+      <div class="table-responsive">
+      <table class="table table-sm card-table mb-0">
+        <thead><tr><th>角色</th><th class="num">角色比例</th><th class="num">已分配</th><th class="num">剩余可分配</th></tr></thead>
+        <tbody>
+        {% for r in roles %}
+        <tr><td>{{ r.role.name }}</td><td class="num">{{ r.role.ratio|pct }}</td><td class="num">{{ r.used|pct }}</td><td class="num">{{ r.left|pct }}</td></tr>
+        {% empty %}<tr><td colspan="4" class="empty">该分配规则还没有角色</td></tr>{% endfor %}
+        </tbody>
+      </table>
+      </div>
+      <div class="text-secondary small mt-2">剩余可分配 = 角色比例 − 该角色已分配给成员的占比合计；未分配部分并入股东池。</div>
+    </aside>
   </div>
-  <form method="post" class="card-body border-top">{% csrf_token %}
-    <input type="hidden" name="action" value="member_add"><input type="hidden" name="pk" value="{{ object.pk }}">
-    <h3 class="card-title mb-3">添加成员</h3>
-    <div class="row g-3 align-items-end">
-      <div class="col-12 col-md-4">
-        <label class="form-label required" for="{{ member_form.role.id_for_label }}">{{ member_form.role.label }}</label>{{ member_form.role|bs }}
-        {% if member_form.role.errors %}<div class="invalid-feedback d-block">{% for e in member_form.role.errors %}{{ e }} {% endfor %}</div>{% endif %}
-      </div>
-      <div class="col-12 col-md-4">
-        <label class="form-label required" for="{{ member_form.partner.id_for_label }}">{{ member_form.partner.label }}</label>{{ member_form.partner|bs }}
-        {% if member_form.partner.errors %}<div class="invalid-feedback d-block">{% for e in member_form.partner.errors %}{{ e }} {% endfor %}</div>{% endif %}
-      </div>
-      <div class="col-12 col-md-2">
-        <label class="form-label required" for="{{ member_form.percent.id_for_label }}">{{ member_form.percent.label }}</label>{{ member_form.percent|bs }}
-        {% if member_form.percent.help_text %}<small class="form-hint">{{ member_form.percent.help_text }}</small>{% endif %}
-        {% if member_form.percent.errors %}<div class="invalid-feedback d-block">{% for e in member_form.percent.errors %}{{ e }} {% endfor %}</div>{% endif %}
-      </div>
-      <div class="col-12 col-md-2"><button class="btn btn-primary w-100">{% icon 'plus' 18 %}添加</button></div>
-    </div>
-    <div class="table-responsive mt-3">
-    <table class="table table-sm card-table mb-0">
-      <thead><tr><th>角色</th><th class="num">角色比例</th><th class="num">已分配</th><th class="num">剩余可分配</th></tr></thead>
-      <tbody>
-      {% for r in roles %}
-      <tr><td>{{ r.role.name }}</td><td class="num">{{ r.role.ratio|pct }}</td><td class="num">{{ r.used|pct }}</td><td class="num">{{ r.left|pct }}</td></tr>
-      {% empty %}<tr><td colspan="4" class="empty">该分配规则还没有角色</td></tr>{% endfor %}
-      </tbody>
-    </table>
-    </div>
-  </form>
 </div>
 {% elif panel == 'detail' and object %}
 <div class="card mb-3" data-panel-modal><div class="card-status-top bg-primary"></div>

@@ -432,3 +432,32 @@ body { font-feature-settings: "tnum"; color: var(--ink); }
   background: var(--tblr-primary); border-color: var(--tblr-primary); color: #fff;
   box-shadow: 0 4px 12px rgba(47, 111, 237, .28);
 }
+
+/* 项目成员面板：主区（成员列表 + 添加成员）与右侧「角色分配额度」说明栏两栏布局 */
+.members-layout { display: flex; align-items: flex-start; gap: 1.25rem; }
+.members-main { flex: 1 1 auto; min-width: 0; }
+.members-side {
+  flex: 0 0 340px; width: 340px;
+  border: 1px solid var(--tblr-border-color); border-radius: var(--tblr-border-radius);
+  background: #fafbfd; padding: 1rem;
+}
+.members-side th, .members-side td:first-child { white-space: nowrap; }
+.members-list td.empty { padding: .75rem .5rem; }
+.members-add { border-top: 1px solid var(--tblr-border-color); margin-top: 1rem; padding-top: 1rem; }
+.members-add-row {
+  display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr) 130px auto;
+  gap: .75rem; align-items: end;
+}
+.members-add-field { min-width: 0; }
+.members-add-field .form-control, .members-add-field .form-select { width: 100%; }
+.members-add-action { min-width: 96px; }
+.members-hint { line-height: 1.5; }
+@media (max-width: 991.98px) {
+  .members-layout { flex-direction: column; gap: 1rem; }
+  .members-side { flex: 1 1 auto; width: 100%; }
+  .members-add-row { grid-template-columns: 1fr 1fr; }
+  .members-add-percent, .members-add-action { grid-column: span 1; }
+}
+@media (max-width: 575.98px) {
+  .members-add-row { grid-template-columns: 1fr; }
+}
