@@ -265,7 +265,7 @@
   <div class="table-responsive">
   <table class="table table-vcenter card-table">
     <thead><tr>
-      <th>项目编号</th><th>项目名称</th><th>公司:贡献</th><th>合同类型</th><th>状态</th>
+      <th>项目编号</th><th>项目名称</th><th>分配规则</th><th>合同类型</th><th>状态</th>
       {% if readonly %}
       <th>签订日期</th><th class="num">累计回款</th>
       {% else %}
@@ -282,7 +282,7 @@
         {% else %}
         <td>{{ p.name }}</td>
         {% endif %}
-        <td title="分配规则：{{ p.rule }}">{% if p.contribution_priority_amount %}<div class="text-nowrap">贡献人优先 {{ p.contribution_priority_amount|money }}，额满后 公司:贡献 <b>{{ r.rule_company_pct|floatformat:"-2" }}:{{ r.rule_contrib_pct|floatformat:"-2" }}</b></div>{% else %}<span class="text-nowrap">公司:贡献 <b>{{ r.rule_company_pct|floatformat:"-2" }}:{{ r.rule_contrib_pct|floatformat:"-2" }}</b></span>{% endif %}</td>
+        <td title="分配规则：{{ p.rule }}">{% if p.contribution_priority_amount %}贡献人优先 {{ p.contribution_priority_amount|money }}，额满后 公司:贡献 <b>{{ r.rule_company_pct|floatformat:"-2" }}:{{ r.rule_contrib_pct|floatformat:"-2" }}</b>{% else %}公司:贡献 <b>{{ r.rule_company_pct|floatformat:"-2" }}:{{ r.rule_contrib_pct|floatformat:"-2" }}</b>{% endif %}</td>
         <td>{% if p.billing_mode == 'usage' %}<span class="badge bg-azure-lt" title="按业务流水 × 随量比例计费，没有合同额">随量·{{ p.get_usage_cycle_display }}</span>{% else %}<span class="badge bg-green-lt">固定合同</span>{% endif %}</td>
         <td><span class="badge bg-secondary-lt">{{ p.get_status_display }}</span></td>
         {% if readonly %}
