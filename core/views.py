@@ -631,7 +631,7 @@ class ProjectPage(LoginRequiredMixin, EditPageGuard, View):
         if panel == "new":
             obj = None
 
-        qs = m.Project.objects.select_related("rule").prefetch_related("stages").order_by("-id")
+        qs = m.Project.objects.select_related("rule").prefetch_related("stages", "rule__roles").order_by("-id")
         q = (request.GET.get("q") or "").strip()
         if q:
             qs = qs.filter(Q(code__icontains=q) | Q(name__icontains=q))
@@ -644,9 +644,13 @@ class ProjectPage(LoginRequiredMixin, EditPageGuard, View):
         rows = []
         for project in qs:
             stages = list(project.stages.all())
+            # 实际分配比例（公司:贡献）：公司=全体股东比例，贡献=各角色比例合计
+            company_pct = (project.rule.shareholder_ratio or Decimal(0)) * Decimal(100)
+            contrib_pct = sum((r.ratio for r in project.rule.roles.all()), Decimal(0)) * Decimal(100)
             row = {
                 "project": project, "stages": stages,
                 "received": sum((s.received_amount for s in stages if s.received_date), Decimal(0)),
+                "rule_company_pct": company_pct, "rule_contrib_pct": contrib_pct,
             }
             row.update(self._row_extra(request, project, stages))
             rows.append(row)
