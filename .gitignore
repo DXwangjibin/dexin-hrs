@@ -4,5 +4,6 @@ db.sqlite3
 .env
 .venv/
 staticfiles/
-logs/*.log
-logs/db.sqlite3*
+logs/
+.playwright-cli/
+.ruff_cache/
