@@ -42,26 +42,33 @@ class SampleTest(TestCase):
         self.assertEqual((q1.result, q1.distributed), (D("18920.00"), D("18920.00")))
         divs = dict(q1.accountentry_set.values_list("partner__name", "amount"))
         self.assertEqual(divs, {"张三": D("7568.00"), "李四": D("5676.00"), "王五": D("5676.00")})
-        # Q2 亏损 18080：公司账户 10000 先承担，余下 8080 按持股分摊
+        # Q2 亏损 18080：不分红（不再让股东分摊负数），亏损体现在公司账户余额
         q2 = DividendSettlement.objects.get(year=2026, quarter=2)
         self.assertEqual((q2.result, q2.company_covered, q2.distributed),
-                         (D("-18080.00"), D("10000.00"), D("-8080.00")))
-        self.assertEqual(dict(q2.accountentry_set.values_list("partner__name", "amount"))["张三"], D("-3232.00"))
-        self.assertEqual(svc.company_balance(), D("0"))
+                         (D("-18080.00"), D("0"), D("0")))
+        self.assertFalse(q2.accountentry_set.exists())
+        self.assertEqual(svc.company_balance(), D("10000"))
         # Q3 盈利全额分红
         PaymentStage.objects.create(project=self.p2, seq=2, planned_amount=D("40000"),
                                     received_amount=D("40000"), received_date=dt.date(2026, 8, 1))
         q3 = svc.settle_quarter(2026, 3)
         self.assertEqual((q3.result, q3.distributed), (D("20000.00"), D("20000.00")))
 
-    def test_loss_fully_covered_by_company(self):
-        CompanyEntry.objects.create(date=dt.date(2026, 1, 1), kind="adjust", amount=D("50000"))
-        q2 = DividendSettlement.objects.get(year=2026, quarter=2)
-        svc.reverse_settlement(q2, dt.date(2026, 7, 1))
-        new = svc.settle_quarter(2026, 2)
-        self.assertEqual((new.company_covered, new.distributed), (D("18080.00"), D("0")))
-        self.assertFalse(new.accountentry_set.exists())
-        self.assertEqual(svc.company_balance(), D("41920.00"))
+    def test_prior_deficit_recovered_before_dividend(self):
+        """前期亏损=公司账户负余额：结余为正先补亏（入公司账户），剩余才分红。"""
+        CompanyEntry.objects.create(date=dt.date(2026, 1, 1), kind="adjust", amount=D("-30000"))
+        PaymentStage.objects.create(project=self.p2, seq=2, planned_amount=D("40000"),
+                                    received_amount=D("40000"), received_date=dt.date(2026, 8, 1))
+        q3 = svc.settle_quarter(2026, 3)
+        # Q3 结余 20000：先弥补公司账户负余额 20000（-20000→0），分红 0
+        self.assertEqual((q3.company_covered, q3.distributed), (D("20000.00"), D("0")))
+        self.assertFalse(q3.accountentry_set.exists())
+        self.assertEqual(svc.company_balance(), D("0"))
+        # 亏损补完后的季度正常分红
+        PaymentStage.objects.create(project=self.p2, seq=3, planned_amount=D("20000"),
+                                    received_amount=D("20000"), received_date=dt.date(2026, 11, 1))
+        q4 = svc.settle_quarter(2026, 4)
+        self.assertEqual((q4.company_covered, q4.distributed), (D("0"), D("10000.00")))
 
     def test_retain_ratio(self):
         cfg = SystemSetting.get()
@@ -78,9 +85,9 @@ class SampleTest(TestCase):
         self.assertEqual(svc.balance(self.xz), D("12240.00"))  # 14400 - 360×6
 
     def test_partner_balance_and_advance(self):
-        # 张三：贡献 9000 + 分红 7568 - 3232 - 超额社保 1080×6 - 工资 20000 = -13144（预支）
+        # 张三：贡献 9000 + 分红 7568 - 超额社保 1080×6 - 工资 20000 = -9912（预支；Q2 亏损不再扣个人）
         self.assertEqual(svc.social_self_cost(self.zs), D("1080.00"))
-        self.assertEqual(svc.balance(self.zs), D("-13144.00"))
+        self.assertEqual(svc.balance(self.zs), D("-9912.00"))
 
     def test_repost_is_idempotent_and_appends_correction(self):
         s = self.p1.stages.get(seq=1)
@@ -117,7 +124,7 @@ class SampleTest(TestCase):
     def test_partner_report(self):
         r = svc.partner_report(self.ls, dt.date(2026, 1, 1), dt.date(2026, 6, 30))
         self.assertEqual(r["contribution"], D("33600.00"))
-        self.assertEqual(r["dividend"], D("3252.00"))
+        self.assertEqual(r["dividend"], D("5676.00"))  # Q1 分红；Q2 亏损不分红
         self.assertEqual({k.code: v for k, v in r["by_project"].items()}, {"P001": D("21600.00"), "P002": D("12000.00")})
 
     def test_company_social_auto_expense(self):

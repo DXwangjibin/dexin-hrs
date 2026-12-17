@@ -70,7 +70,7 @@ class MailTest(TestCase):
         msg = [x for x in mail.outbox if x.to == ["zs@example.com"]][0]
         self.assertIn("2026年6月", msg.subject)
         html = msg.alternatives[0][0]
-        self.assertIn("-13144.00", html)  # 期末余额
+        self.assertIn("-9912.00", html)  # 期末余额
         self.assertIn("已预支", html)
         self.assertTrue(msg.attachments[0][0].endswith(".xlsx"))
         self.assertEqual(mailer.send_statements(2026, 6), [])  # 不重复发

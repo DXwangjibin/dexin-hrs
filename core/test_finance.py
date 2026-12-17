@@ -67,25 +67,18 @@ class FinanceViewTest(TestCase):
         self.client.post(reverse("settlements"), {"action": "settle", "year": today.year, "quarter": q})
         self.assertFalse(DividendSettlement.objects.filter(year=today.year, quarter=q).exists())
 
-    def test_resettle_after_reverse_keeps_company_cover(self):
-        """亏损季度冲正后重新结算，公司账户承担额必须与第一次相同。
-
-        冲正流水记在“今天”，晚于季末；公司余额若按“季末之前”统计，就看不到这笔返还，
-        会误以为公司余额为 0，把本该由公司承担的亏损全部转扣到合伙人头上。
-        """
+    def test_resettle_after_reverse_keeps_result(self):
+        """亏损季度冲正后重新结算，结果一致且不动公司账户（亏损季不分红、不扣个人）。"""
         first = DividendSettlement.objects.get(year=2026, quarter=2)
-        self.assertGreater(first.company_covered, D("0"))  # 样例数据：Q2 亏损，公司余额部分承担
         expected = (first.company_covered, first.distributed, first.result)
         balance = svc.company_balance()
-        dividends = {e.partner_id: e.amount for e in AccountEntry.objects.filter(settlement=first)}
         self.client.force_login(self.gl)
         self.client.post(reverse("settlements"), {"action": "reverse", "pk": first.pk})
-        self.assertEqual(svc.company_balance(), balance + first.company_covered)  # 冲正后公司余额恢复
         self.client.post(reverse("settlements"), {"action": "settle", "year": 2026, "quarter": 2})
         again = DividendSettlement.objects.get(year=2026, quarter=2, reversed=False)
         self.assertEqual((again.company_covered, again.distributed, again.result), expected)
         self.assertEqual(svc.company_balance(), balance)
-        self.assertEqual({e.partner_id: e.amount for e in AccountEntry.objects.filter(settlement=again)}, dividends)
+        self.assertFalse(AccountEntry.objects.filter(settlement=again).exists())
 
     def test_monthly_withdraw(self):
         """提取（工资/报销等）不再走月度结算页：由人员账户页代录，本人主页后续自助。"""
@@ -294,11 +287,12 @@ class P2RegressionTest(TestCase):
 
     def test_reverse_entries_are_dated_at_quarter_end(self):
         """冲正流水记在该季度最后一天，而不是冲正当天。"""
-        st = DividendSettlement.objects.get(year=2026, quarter=2)  # 样例数据：Q2 亏损，公司账户承担了一部分
+        st = DividendSettlement.objects.get(year=2026, quarter=1)  # 样例数据：Q1 盈利，有分红流水
         svc.reverse_settlement(st)
         dates = {e.date for e in AccountEntry.objects.filter(settlement=st, note__contains="冲正")}
-        self.assertEqual(dates, {dt.date(2026, 6, 30)})
-        self.assertEqual({e.date for e in m.CompanyEntry.objects.filter(settlement=st)}, {dt.date(2026, 6, 30)})
+        self.assertEqual(dates, {dt.date(2026, 3, 31)})
+        # Q1 无留存/补亏，公司账户无该季流水
+        self.assertEqual(m.CompanyEntry.objects.filter(settlement=st).count(), 0)
 
     def test_preview_does_not_write_and_matches_settlement(self):
         """预览是 GET 请求，不写库；固定费用只查已落库数据（不做现算），预览与结算一致。"""
@@ -380,5 +374,7 @@ class SettlementOrderTest(TestCase):
         q2 = svc.settle_quarter(2026, 2)
         self.assertEqual(svc.preview_quarter(2026, 1)["company_covered"], D("0.00"))  # 预览与结算口径一致
         q1 = svc.settle_quarter(2026, 1)
-        self.assertEqual((q2.company_covered, q1.company_covered), (D("10000.00"), D("0.00")))
-        self.assertEqual(svc.company_balance(), D("0.00"))
+        # 亏损季不分红、不动公司账户
+        self.assertEqual((q2.company_covered, q1.company_covered), (D("0.00"), D("0.00")))
+        self.assertEqual((q2.distributed, q1.distributed), (D("0"), D("0")))
+        self.assertEqual(svc.company_balance(), D("10000"))
