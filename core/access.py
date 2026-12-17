@@ -1,16 +1,19 @@
 """登录账号与数据可见范围。
 
-四档权限（2026-12-11 定版）：
-- admin（GL 组或超级管理员）：查看和编辑全部，独占「基础设置」（人员管理、分配规则、系统参数）
+数据权限（2026-12-11 定版）：
+- ADMIN（GL 组或超级管理员）：查看和编辑全部，独占「基础设置」写权限（人员管理、分配规则、系统参数）
 - GP（普通合伙人）：查看全部，可编辑业务数据（项目管理、回款管理、固定费用、月度结算、季度分红、账户）
 - LP（有限合伙人）：查看全部，只读
-- 非合伙人（Staff）：默认只看自己的账户和贡献（系统参数“非合伙人可查看全部数据”可放开）
+- STUFF（非合伙人/员工）：默认只看自己的账户和贡献（系统参数“非合伙人可查看全部数据”可放开）
 - 未关联人员的普通账号：只能看到“未关联”提示
+
+菜单权限（2026-12-17 定版）：固定菜单由「权限设置」按账号分配，默认分 ADMIN/GP/LP/STUFF 四档。
+权限只控制菜单是否显示与能否访问对应页面，不改变上面的数据范围与编辑守卫。
 """
 from django.core.exceptions import PermissionDenied
 from django.http import HttpResponseForbidden
 from django.shortcuts import redirect
-from django.urls import resolve, reverse
+from django.urls import resolve
 from django.urls.exceptions import Resolver404
 
 ALL, OWN = "all", "own"
@@ -59,8 +62,6 @@ _MENU_GROUP_KEYS = {"我的": "mine", "公司": "company", "项目": "project", 
 # LP：我的 + 查询相关页面；STUFF：我的 + 查询相关页面（不含分红相关报表页）。
 SYSTEM_MENUS = frozenset({"settings", "permission_list", "audit_log"})
 QUERY_MENUS = frozenset({"project_view", "payment_view", "report_partners", "report_projects", "account_list"})
-DIVIDEND_QUERY_MENUS = frozenset({"report_partners", "report_projects", "account_list"})
-ROLE_LABELS = {"ADMIN": "ADMIN", "GP": "GP", "LP": "LP", "STUFF": "STUFF"}
 ROLE_MENUS = {
     "ADMIN": MENU_URL_NAMES - {"my_account"},
     "GP": MENU_URL_NAMES - SYSTEM_MENUS,
@@ -76,7 +77,7 @@ def role_of(user) -> str:
     if user.is_superuser or is_gl(user):
         return "ADMIN"
     p = person_of(user)
-    if p is not None:
+    if p is not None and p.active:
         if p.identity == "GP":
             return "GP"
         if p.identity == "LP":
@@ -151,8 +152,6 @@ def allowed_menus(user) -> set:
     if user.is_superuser:
         return base
     from django.core.exceptions import ObjectDoesNotExist
-
-    from .models import MenuPermission
 
     try:
         perm = user.menu_permission

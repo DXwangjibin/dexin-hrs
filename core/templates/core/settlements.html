@@ -23,7 +23,7 @@
   <div class="col"><div class="card card-sm kpi"><div class="card-body">
     <div class="subheader mb-1">股东池</div>
     <div class="h1">{{ preview.pool|money }}</div>
-    <div class="text-secondary small text-truncate" title="本季回款归股东部分">本季回款归股东部分</div>
+    <div class="text-secondary small text-truncate" title="本季回款归公司（股东集体）部分">本季回款归公司部分</div>
   </div></div></div>
   <div class="col"><div class="card card-sm kpi"><div class="card-body">
     <div class="subheader mb-1">固定费用</div>
@@ -38,13 +38,13 @@
   <div class="col"><div class="card card-sm kpi"><div class="card-body">
     <div class="subheader mb-1">最终可分配金额</div>
     <div class="h1">{{ preview.distributed|money }}</div>
-    <div class="text-secondary small text-truncate" title="季度结余 − 公司保留{% if preview.company_covered %} + 公司承担亏损{% endif %}">季度结余 − 公司保留{% if preview.company_covered %} + 公司承担亏损{% endif %}</div>
+    <div class="text-secondary small text-truncate" title="季度结余 − 弥补前期亏损{% if preview.company_covered %}（本季实际弥补 {{ preview.company_covered }}）{% endif %} − 公司保留">季度结余 − 弥补前期亏损 − 公司保留</div>
   </div></div></div>
 </div>
 
 <div class="card section-card mb-3">
   <div class="card-header"><h3 class="card-title">{% icon 'building-bank' 18 %} 分配明细</h3>
-    <div class="card-subtitle ms-2">{{ preview.year }}Q{{ preview.quarter }}：结余为正时先扣公司保留，其余按股权比例分红；结余为负时先由公司账户承担，不足部分按持股分摊（负数分红）</div></div>
+    <div class="card-subtitle ms-2">{{ preview.year }}Q{{ preview.quarter }}：分红 = 当期收入 − 当期支出 − 前期亏损（公司账户负余额，如有）；结余为正时先弥补前期亏损，再扣公司保留、按股权比例分红；结余不足以弥补或为负时本期不分红，亏损留在公司账户由以后季度收入优先弥补</div></div>
   <div class="table-responsive table-frame">
   <table class="table table-vcenter card-table">
     <thead><tr><th>股东</th><th class="num">股权比例</th><th class="num">分红金额</th><th style="width:30%"></th></tr></thead>
@@ -57,7 +57,7 @@
     {% if preview.shares %}<tfoot><tr class="total-row"><td colspan="2">合计（最终可分配金额）</td><td class="num">{{ preview.distributed|money }}</td><td></td></tr></tfoot>{% endif %}
   </table>
   </div>
-  <div class="card-footer text-secondary small">公司账户余额（结算前）{{ preview.company_before|money }}{% if preview.company_covered %}；公司账户承担亏损 {{ preview.company_covered|money }}{% endif %}。确认分红后：公司账户出账、各股东个人账户入账；本季到账与固定费用锁定，修改需先冲正。</div>
+  <div class="card-footer text-secondary small">公司账户余额（结算前）{{ preview.company_before|money }}{% if preview.company_covered %}；本季弥补前期亏损 {{ preview.company_covered|money }}（入公司账户）{% endif %}。确认分红后：弥补亏损入公司账户、各股东个人账户入账；本季到账与固定费用锁定，修改需先冲正。</div>
 </div>
 
 {% if can_edit and not settled %}
@@ -71,8 +71,7 @@
         <input type="hidden" name="year" value="{{ preview.year }}"><input type="hidden" name="quarter" value="{{ preview.quarter }}">
         <input type="hidden" name="retained" value="{{ retained_value }}">
         <div class="modal-body">
-          <div class="mb-2">{{ preview.year }}Q{{ preview.quarter }}：股东池 <b>{{ preview.pool|money }}</b> − 固定费用 <b>{{ preview.expenses|money }}</b>
-            = 结余 <b>{{ preview.result|money }}</b>；公司保留 <b>{{ preview.retained|money }}</b>；最终可分配 <b>{{ preview.distributed|money }}</b>。</div>
+          <div class="mb-2">{{ preview.year }}Q{{ preview.quarter }}：股东池 <b>{{ preview.pool|money }}</b> − 固定费用 <b>{{ preview.expenses|money }}</b> = 结余 <b>{{ preview.result|money }}</b>；{% if preview.prior_deficit %}前期亏损 <b>{{ preview.prior_deficit|money }}</b>（优先弥补）；{% endif %}公司保留 <b>{{ preview.retained|money }}</b>；最终可分配 <b>{{ preview.distributed|money }}</b>。</div>
           <div class="text-secondary small">确认后：公司账户出账、各股东个人账户入账（按股权比例）；本季到账与固定费用锁定，修改需先冲正。固定费用只含已落库数据，未计提社保公积金的月份不会自动计入（先到「固定费用」页按月计提）。</div>
         </div>
         <div class="modal-footer">
@@ -90,7 +89,7 @@
   <div class="card-header"><h3 class="card-title">结算记录</h3></div>
   <div class="table-responsive">
   <table class="table table-vcenter card-table">
-    <thead><tr><th>季度</th><th class="num">股东池</th><th class="num">固定费用</th><th class="num">结余</th><th class="num">公司承担</th><th class="num">公司保留</th><th class="num">分给股东</th><th>状态</th><th>结算时间</th><th></th></tr></thead>
+    <thead><tr><th>季度</th><th class="num">股东池</th><th class="num">固定费用</th><th class="num">结余</th><th class="num">弥补亏损</th><th class="num">公司保留</th><th class="num">分给股东</th><th>状态</th><th>结算时间</th><th></th></tr></thead>
     <tbody>
     {% for s in settlements %}
     <tr>

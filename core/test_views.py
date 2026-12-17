@@ -425,8 +425,8 @@ class ViewTest(TestCase):
         r = self.client.post(reverse("expense_list"), {"action": "social", "month": "2026-12"})
         self.assertEqual(r.status_code, 302)
         self.assertEqual(m.FixedExpense.objects.filter(auto=True, date=dt.date(2026, 12, 1)).count(), 2)
-        st = m.DividendSettlement.objects.create(year=2026, quarter=4, pool=D("0"), expenses=D("0"),
-                                                 result=D("0"), retained=D("0"), distributed=D("0"))
+        m.DividendSettlement.objects.create(year=2026, quarter=4, pool=D("0"), expenses=D("0"),
+                                            result=D("0"), retained=D("0"), distributed=D("0"))
         r = self.client.post(reverse("expense_list"), {"action": "social", "month": "2026-12"}, follow=True)
         self.assertContains(r, "已分红结算")
         self.assertEqual(m.FixedExpense.objects.filter(auto=True, date=dt.date(2026, 12, 1)).count(), 2)

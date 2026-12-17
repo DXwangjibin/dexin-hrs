@@ -13,7 +13,7 @@ from django.contrib.auth.mixins import LoginRequiredMixin
 from django.core.cache import cache
 from django.core.exceptions import PermissionDenied
 from django.db import transaction
-from django.db.models import Q, Sum, ProtectedError
+from django.db.models import Q, ProtectedError
 from django.http import HttpResponseForbidden
 from django.shortcuts import get_object_or_404, redirect, render
 from django.urls import reverse
@@ -1543,7 +1543,9 @@ class PasswordChange(LoginRequiredMixin, View):
             p.must_change_password = False
             p.save(update_fields=["must_change_password"])
         messages.success(request, "密码已修改")
-        return redirect("my_account")
+        # 没有「我的」菜单的角色（ADMIN）改密后落到其第一个可用菜单
+        return redirect("my_account" if "my_account" in allowed_menus(request.user)
+                        else first_allowed_menu(request.user))
 
 
 # ---------------------------------------------------------------- 登录限速

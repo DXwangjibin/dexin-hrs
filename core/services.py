@@ -285,14 +285,26 @@ def company_balance(until: dt.date | None = None) -> Decimal:
     return q2(qs.aggregate(s=Sum("amount"))["s"] or ZERO)
 
 
+def prior_deficit(end: dt.date) -> Decimal:
+    """前期亏损：公司账户负余额（结算时点之前记录的垫付/亏损未收回部分）。
+
+    用户口径（2026-12-17）：分红 = 当期收入 − 当期支出 − 前期亏损；
+    前期亏损就是公司账户余额小于零的部分，分红前先弥补（弥补金额回充公司账户）。
+    """
+    return max(ZERO, -company_balance(end))
+
+
 @transaction.atomic
 def settle_quarter(year: int, quarter: int, retained: Decimal | None = None) -> DividendSettlement:
     """季度分红结算（股东分红）。
 
-    季度结余 = 股东池 - 固定费用。
-    - 结余为正：留存公司（GP 录入的保留金额；未录入时按系统参数“留存比例”），其余按持股份额分红。
-    - 结余为负：先由公司账户余额承担；公司余额不够时，差额按持股份额记为合伙人负数分红。
-      即只要公司账户不出现负数，就不从合伙人账户扣。
+    分红金额 = 当期收入（股东池）− 当期支出（固定费用）− 前期亏损（如有）。
+    - 前期亏损 = 公司账户负余额（如 -30000 的垫付），当期结余先弥补、剩余才分红；
+      弥补金额记公司账户入账（余额回升），记在结算记录的 company_covered 上。
+    - 结余为正：弥补前期亏损后，留存公司（GP 录入的保留金额；未录入时按系统参数
+      “留存比例”），其余按持股份额分红。
+    - 结余为负（含弥补前亏损仍为负）：本期不分红，也不让股东分摊负数——
+      实际垫付的亏损体现在公司账户余额上，由以后季度收入优先弥补。
     """
     # 结算的全局互斥点：MySQL 不支持带条件的唯一索引（models.py 的 uniq_active_settlement
     # 只在 SQLite 生效），而结算要先算快照再写多张流水，两个人同时点会各算一遍、重复分红。
@@ -304,29 +316,29 @@ def settle_quarter(year: int, quarter: int, retained: Decimal | None = None) -> 
     _, end = quarter_range(year, quarter)
     pool, expenses = quarter_pool(year, quarter), quarter_expenses(year, quarter)
     result = pool - expenses
+    recovery = min(result, prior_deficit(end)) if result > 0 else ZERO
+    distributable = result - recovery
     manual_retained = q2(retained) if retained is not None else None
-    retained = covered = ZERO
-    if result > 0:
-        retained = (q2(min(max(manual_retained, ZERO), result)) if manual_retained is not None
-                    else q2(result * SystemSetting.get().retain_ratio))
-    elif result < 0:
-        covered = min(-result, max(ZERO, company_balance(end)))
-    distributed = result - retained + covered
+    retained = distributed = ZERO
+    if distributable > 0:
+        retained = (q2(min(max(manual_retained, ZERO), distributable)) if manual_retained is not None
+                    else q2(distributable * SystemSetting.get().retain_ratio))
+        distributed = distributable - retained
     st = DividendSettlement.objects.create(
         year=year, quarter=quarter, pool=pool, expenses=expenses, result=result,
-        retained=retained, company_covered=covered, distributed=distributed,
+        retained=retained, company_covered=recovery, distributed=distributed,
     )
+    if recovery:
+        CompanyEntry.objects.create(date=end, kind=CompanyEntry.Kind.ADJUST, amount=recovery,
+                                    settlement=st, note=f"{st} 弥补前期亏损")
     if retained:
         CompanyEntry.objects.create(date=end, kind=CompanyEntry.Kind.RETAIN, amount=retained,
                                     settlement=st, note=f"{st} 留存")
-    if covered:
-        CompanyEntry.objects.create(date=end, kind=CompanyEntry.Kind.LOSS, amount=-covered,
-                                    settlement=st, note=f"{st} 承担亏损")
     if distributed:
         for partner, amt in split(distributed, [(p, p.share_ratio) for p in _dividend_partners()]):
             AccountEntry.objects.create(
                 partner=partner, date=end, kind=AccountEntry.Kind.DIVIDEND, amount=amt,
-                settlement=st, note=f"{st} 分红" + ("（公司余额不足，分摊亏损）" if amt < 0 else ""),
+                settlement=st, note=f"{st} 分红",
             )
     return st
 
@@ -646,24 +658,26 @@ def preview_quarter(year: int, quarter: int, retained: Decimal | None = None) ->
     st = DividendSettlement.objects.filter(year=year, quarter=quarter, reversed=False).first()
     if st:
         shares = [(e.partner, e.amount) for e in st.accountentry_set.select_related("partner").order_by("partner_id")]
+        # 结算时公司账户入账了弥补前期亏损（+covered）与留存（+retained），还原出结算前余额
         return {"year": year, "quarter": quarter, "pool": st.pool, "expenses": st.expenses, "result": st.result,
                 "retained": st.retained, "company_covered": st.company_covered, "distributed": st.distributed,
-                "shares": shares, "company_before": company_balance(quarter_range(year, quarter)[1])
-                + st.company_covered - st.retained}
+                "shares": shares,
+                "company_before": company_balance(quarter_range(year, quarter)[1])
+                - st.company_covered - st.retained}
     _, end = quarter_range(year, quarter)
     pool, expenses = quarter_pool(year, quarter), quarter_expenses(year, quarter)
     result = pool - expenses
-    covered = ZERO
-    if result > 0:
-        retained = q2(min(max(retained, ZERO), result)) if retained is not None else q2(result * SystemSetting.get().retain_ratio)
-    else:
-        retained = ZERO
-        covered = min(-result, max(ZERO, company_balance(end)))
-    distributed = result - retained + covered
-    shares = split(distributed, [(p, p.share_ratio) for p in _dividend_partners()]) if distributed else []
+    prior = prior_deficit(end)
+    recovery = min(result, prior) if result > 0 else ZERO
+    distributable = result - recovery
+    manual_retained, retained, distributed = retained, ZERO, ZERO
+    if distributable > 0:
+        retained = q2(min(max(manual_retained, ZERO), distributable)) if manual_retained is not None else q2(distributable * SystemSetting.get().retain_ratio)
+        distributed = distributable - retained
+    shares = split(distributed, [(p, p.share_ratio) for p in _dividend_partners()]) if distributed > 0 else []
     return {"year": year, "quarter": quarter, "pool": pool, "expenses": expenses, "result": result,
-            "retained": retained, "company_covered": covered, "distributed": distributed, "shares": shares,
-            "company_before": company_balance(end)}
+            "retained": retained, "company_covered": recovery, "distributed": distributed, "shares": shares,
+            "prior_deficit": prior, "company_before": company_balance(end)}
 
 
 def projects_summary() -> dict:

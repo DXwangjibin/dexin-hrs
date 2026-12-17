@@ -11,7 +11,6 @@ from . import services as svc
 from .models import (
     AccountEntry,
     FixedExpense,
-    Partner,
     PaymentStage,
     Project,
     ProjectAssignment,
@@ -252,14 +251,14 @@ class ParticipateTest(TestCase):
         PaymentStage.objects.create(project=prj, seq=1, name="首付款", planned_amount=D("1000"),
                                     received_amount=D("1000"), received_date=dt.date(2026, 3, 5))
         FixedExpense.objects.create(date=dt.date(2026, 3, 10), category="office", amount=D("200"), note="测试费")
-        m.DividendSettlement.objects.create(year=2026, quarter=1, pool=D("500"), expenses=D("200"),
+        m.DividendSettlement.objects.create(year=2026, quarter=3, pool=D("500"), expenses=D("200"),
                                             result=D("300"), retained=D("0"), distributed=D("300"))
         m.AccountEntry.objects.create(partner=self.zs, date=dt.date(2026, 4, 2), kind="pay_salary",
                                       amount=D("-50"), note="工资")
         r = self.client.get(reverse("company_list"))
         self.assertEqual(r.status_code, 200)
         for k in ("项目回款", "P900 现金流测试 · 第1期 首付款", "固定费用", "办公费用 · 测试费",
-                  "股东分红", "2026Q1 季度分红（分给合伙人）", "月结分配", "提取-工资"):
+                  "股东分红", "2026Q3 季度分红（分给合伙人）", "月结分配", "提取-工资"):
             self.assertContains(r, k, msg_prefix=k)
         # 增量校验：入账 +1000，出账 +550（固定费用 200 + 股东分红 300 + 月结分配 50），余额 +450
         self.assertEqual(r.context["total_in"] - base_in, D("1000"))
@@ -268,7 +267,6 @@ class ParticipateTest(TestCase):
 
     def test_company_account_date_filter(self):
         """公司账户工具栏支持起止日期：区间外的流水被过滤，余额按过滤后重算。"""
-        from . import models as m
         self.client.force_login(self.gl)
         rule = Rule.objects.get(name="软件研发")
         prj = Project.objects.create(code="P901", name="日期过滤", rule=rule, contract_amount=D("500"))
