@@ -1356,9 +1356,10 @@ class CompanyAccount(LoginRequiredMixin, EditPageGuard, View):
     readonly = False
 
     def get(self, request, form=None, panel=None):
-        # 全口径资金流水：入账＝项目回款、手工初始余额/调整；出账＝固定费用、股东分红、
-        # 月结分配（月度结算录入的工资/退出资款/报销/分红提取）、手工调整。
-        # 季度结算自动生成的留存/承担亏损是内部结转，不再重复计入。
+        # 全口径资金流水：入账＝项目回款、手工初始余额/调整、弥补前期亏损；出账＝固定费用、
+        # 贡献分配（发给个人的贡献收益——股东/员工的工资等提取来自个人贡献所得，属个人
+        # 账户内部流转，不在公司账户重复计支出）、股东分红、手工调整。
+        # 季度结算的留存/弥补是内部结转（已体现在全口径余额里），不再重复计入。
         events = []
 
         def add(date, event, summary, inflow=Decimal(0), outflow=Decimal(0), seq=0, pk=0):
@@ -1378,10 +1379,13 @@ class CompanyAccount(LoginRequiredMixin, EditPageGuard, View):
             end = svc.quarter_range(st.year, st.quarter)[1]
             add(end, "股东分红", f"{st.year}Q{st.quarter} 季度分红（分给合伙人）",
                 outflow=st.distributed, seq=3, pk=st.pk)
-        for e in (m.AccountEntry.objects.filter(kind__in=m.AccountEntry.WITHDRAW_KINDS, amount__lt=0)
+        # 贡献分配：回款中分给个人的贡献收益是公司账户出账
+        for e in (m.AccountEntry.objects.filter(kind=m.AccountEntry.Kind.CONTRIBUTION)
                   .select_related("partner").order_by("date", "id")):
-            summary = f"{e.partner} · {e.get_kind_display()}" + (f" · {e.note}" if e.note else "")
-            add(e.date, "月结分配", summary, outflow=-e.amount, seq=4, pk=e.pk)
+            summary = f"{e.partner} · 贡献收益" + (f" · {e.note}" if e.note else "")
+            add(e.date, "贡献分配", summary,
+                inflow=-e.amount if e.amount < 0 else Decimal(0),
+                outflow=e.amount if e.amount > 0 else Decimal(0), seq=4, pk=e.pk)
         # 手工录入的公司账户流水（初始余额/调整等）；季度结算自动生成的流水不重复计入
         for e in m.CompanyEntry.objects.filter(settlement__isnull=True).order_by("date", "id"):
             add(e.date, e.get_kind_display(), e.note or e.get_kind_display(),
@@ -1421,7 +1425,7 @@ class CompanyAccount(LoginRequiredMixin, EditPageGuard, View):
             "rows": rows, "balance": run, "total_in": total_in, "total_out": total_out,
             "filters": [
                 {"name": "kind", "label": "事件", "type": "select", "value": kind,
-                 "options": [(k, k) for k in ("项目回款", "固定费用", "股东分红", "月结分配",
+                 "options": [(k, k) for k in ("项目回款", "固定费用", "贡献分配", "股东分红",
                                               "初始余额", "季度留存", "承担季度亏损", "调整")]},
                 {"name": "q", "label": "摘要关键字", "type": "text", "value": q},
                 {"name": "start", "label": "起始日期", "type": "date", "value": request.GET.get("start", "")},

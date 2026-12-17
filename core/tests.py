@@ -47,7 +47,7 @@ class SampleTest(TestCase):
         self.assertEqual((q2.result, q2.company_covered, q2.distributed),
                          (D("-18080.00"), D("0"), D("0")))
         self.assertFalse(q2.accountentry_set.exists())
-        self.assertEqual(svc.company_balance(), D("10000"))
+        self.assertEqual(svc.company_balance(), D("9920.00"))  # 全口径：回款−贡献分配−固定费用−分红+期初
         # Q3 盈利全额分红
         PaymentStage.objects.create(project=self.p2, seq=2, planned_amount=D("40000"),
                                     received_amount=D("40000"), received_date=dt.date(2026, 8, 1))
@@ -60,10 +60,11 @@ class SampleTest(TestCase):
         PaymentStage.objects.create(project=self.p2, seq=2, planned_amount=D("40000"),
                                     received_amount=D("40000"), received_date=dt.date(2026, 8, 1))
         q3 = svc.settle_quarter(2026, 3)
-        # Q3 结余 20000：先弥补公司账户负余额 20000（-20000→0），分红 0
+        # Q3 结余 20000：先弥补公司账户负余额 20080 中的 20000，分红 0
         self.assertEqual((q3.company_covered, q3.distributed), (D("20000.00"), D("0")))
         self.assertFalse(q3.accountentry_set.exists())
-        self.assertEqual(svc.company_balance(), D("0"))
+        # 公司账户（全口径）：回款 40000 入账把负余额补回 19920
+        self.assertEqual(svc.company_balance(), D("19920.00"))
         # 亏损补完后的季度正常分红
         PaymentStage.objects.create(project=self.p2, seq=3, planned_amount=D("20000"),
                                     received_amount=D("20000"), received_date=dt.date(2026, 11, 1))

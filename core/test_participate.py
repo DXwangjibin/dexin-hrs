@@ -241,29 +241,34 @@ class ParticipateTest(TestCase):
         self.assertEqual(r.context["balance"], r.context["total_in"] - r.context["total_out"])
 
     def test_company_account_events(self):
-        """入账含项目回款；出账含固定费用/股东分红/月结分配。"""
+        """入账含项目回款；出账含固定费用/贡献分配/股东分红；股东工资提取不进公司账户。"""
         from . import models as m
         self.client.force_login(self.gl)
         base = self.client.get(reverse("company_list")).context
         base_in, base_out, base_bal = base["total_in"], base["total_out"], base["balance"]
         rule = Rule.objects.get(name="软件研发")
         prj = Project.objects.create(code="P900", name="现金流测试", rule=rule, contract_amount=D("1000"))
-        PaymentStage.objects.create(project=prj, seq=1, name="首付款", planned_amount=D("1000"),
-                                    received_amount=D("1000"), received_date=dt.date(2026, 3, 5))
+        stage = PaymentStage.objects.create(project=prj, seq=1, name="首付款", planned_amount=D("1000"),
+                                            received_amount=D("1000"), received_date=dt.date(2026, 3, 5))
         FixedExpense.objects.create(date=dt.date(2026, 3, 10), category="office", amount=D("200"), note="测试费")
         m.DividendSettlement.objects.create(year=2026, quarter=3, pool=D("500"), expenses=D("200"),
                                             result=D("300"), retained=D("0"), distributed=D("300"))
+        m.AccountEntry.objects.create(partner=self.zs, date=dt.date(2026, 3, 6), kind="contribution",
+                                      amount=D("100"), stage=stage, note="贡献收益")
+        # 股东工资提取来自个人贡献所得，不是公司账户支出
         m.AccountEntry.objects.create(partner=self.zs, date=dt.date(2026, 4, 2), kind="pay_salary",
                                       amount=D("-50"), note="工资")
         r = self.client.get(reverse("company_list"))
         self.assertEqual(r.status_code, 200)
         for k in ("项目回款", "P900 现金流测试 · 第1期 首付款", "固定费用", "办公费用 · 测试费",
-                  "股东分红", "2026Q3 季度分红（分给合伙人）", "月结分配", "提取-工资"):
+                  "股东分红", "2026Q3 季度分红（分给合伙人）", "贡献分配", "张三 · 贡献收益"):
             self.assertContains(r, k, msg_prefix=k)
-        # 增量校验：入账 +1000，出账 +550（固定费用 200 + 股东分红 300 + 月结分配 50），余额 +450
+        self.assertNotContains(r, "月结分配")
+        self.assertNotContains(r, "提取-工资 · 工资")
+        # 增量校验：入账 +1000，出账 +600（固定费用 200 + 股东分红 300 + 贡献分配 100），余额 +400
         self.assertEqual(r.context["total_in"] - base_in, D("1000"))
-        self.assertEqual(r.context["total_out"] - base_out, D("550"))
-        self.assertEqual(r.context["balance"] - base_bal, D("450"))
+        self.assertEqual(r.context["total_out"] - base_out, D("600"))
+        self.assertEqual(r.context["balance"] - base_bal, D("400"))
 
     def test_company_account_date_filter(self):
         """公司账户工具栏支持起止日期：区间外的流水被过滤，余额按过滤后重算。"""

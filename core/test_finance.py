@@ -361,9 +361,10 @@ class SettlementOrderTest(TestCase):
         self.assertEqual(prev["distributed"], D("700"))
         st = svc.settle_quarter(2026, 1, retained=D("300"))
         self.assertEqual((st.retained, st.distributed), (D("300"), D("700")))
-        self.assertEqual(m.CompanyEntry.objects.filter(kind="retain", settlement=st).get().amount, D("300"))
         self.assertEqual({e.partner_id: e.amount for e in st.accountentry_set.all()},
                          {Partner.objects.get(name="乙").id: D("700")})
+        # 留存不写公司流水：全口径公司账户余额已天然体现留存
+        self.assertFalse(m.CompanyEntry.objects.filter(settlement=st).exists())
 
     def test_settling_later_quarter_first_does_not_reuse_company_money(self):
         """先结算后面的季度、再补结算前面的季度，公司余额不能被重复承担成负数。"""
@@ -377,4 +378,4 @@ class SettlementOrderTest(TestCase):
         # 亏损季不分红、不动公司账户
         self.assertEqual((q2.company_covered, q1.company_covered), (D("0.00"), D("0.00")))
         self.assertEqual((q2.distributed, q1.distributed), (D("0"), D("0")))
-        self.assertEqual(svc.company_balance(), D("10000"))
+        self.assertEqual(svc.company_balance(), D("-20000"))  # 全口径：初始 10000 − 两季固定费用 30000

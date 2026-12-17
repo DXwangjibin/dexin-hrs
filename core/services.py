@@ -275,21 +275,44 @@ def _dividend_partners():
 
 
 def company_balance(until: dt.date | None = None) -> Decimal:
-    # 已冲正结算的流水（原流水 + 反向流水）整体不计：否则冲正后重新结算的亏损季度，
-    # 会有一边流水落在统计日期之外，算不出公司承担额。
+    """公司账户净额（与「公司账户」页的全口径资金流水一致）：
+
+    = 项目回款（全额入账）− 贡献分配（发给个人的贡献收益）− 固定费用 − 股东分红
+      + 公司手工/结算流水（初始余额、调整、弥补、留存）。
+
+    口径（用户 2026-12-18 裁定）：股东工资/提取来自个人贡献所得，不是公司账户支出；
+    分红与固定费用是公司账户支出。余额为负即“前期亏损”（垫付未收回），分红时优先弥补。
+    """
+    stage_qs = PaymentStage.objects.exclude(received_date=None)
+    contrib_qs = AccountEntry.objects.filter(kind=AccountEntry.Kind.CONTRIBUTION)
+    divid_qs = AccountEntry.objects.filter(kind=AccountEntry.Kind.DIVIDEND)
+    fixed_qs = FixedExpense.objects.all()
+    if until:
+        stage_qs = stage_qs.filter(received_date__lte=until)
+        contrib_qs = contrib_qs.filter(date__lte=until)
+        divid_qs = divid_qs.filter(date__lte=until)
+        fixed_qs = fixed_qs.filter(date__lte=until)
+    receipts = stage_qs.aggregate(s=Sum("received_amount"))["s"] or ZERO
+    contributed = contrib_qs.aggregate(s=Sum("amount"))["s"] or ZERO
+    dividends = divid_qs.aggregate(s=Sum("amount"))["s"] or ZERO
+    fixed = fixed_qs.aggregate(s=Sum("amount"))["s"] or ZERO
+    # 已冲正结算的流水（原流水 + 反向流水）整体不计：否则冲正后重新结算时对不上
     qs = CompanyEntry.objects.exclude(settlement__reversed=True)
     if until:
-        # 结算产生的留存/承担流水不论日期都计入：先结算后面的季度、再补结算前面的季度时，
-        # 公司余额已被后面的季度用掉，不能重复承担（否则公司账户会变成负数）。
+        # 结算产生的弥补/留存流水不论日期都计入：先结算后面的季度、再补结算前面的季度时，
+        # 公司余额已被后面的季度用掉，不能重复计算。
         qs = qs.filter(Q(date__lte=until) | Q(settlement__isnull=False))
-    return q2(qs.aggregate(s=Sum("amount"))["s"] or ZERO)
+    manual = qs.aggregate(s=Sum("amount"))["s"] or ZERO
+    return q2(receipts - contributed - fixed - dividends + manual)
 
 
 def prior_deficit(end: dt.date) -> Decimal:
-    """前期亏损：公司账户负余额（结算时点之前记录的垫付/亏损未收回部分）。
+    """前期亏损：截至某时点公司账户负余额（垫付/亏损未收回部分）。
 
-    用户口径（2026-12-17）：分红 = 当期收入 − 当期支出 − 前期亏损；
-    前期亏损就是公司账户余额小于零的部分，分红前先弥补（弥补金额回充公司账户）。
+    用户口径（2026-12-18）：分红 = 当期收入 − 当期支出 − 前期亏损；
+    前期亏损就是公司账户余额小于零的部分，分红前先弥补。
+    注意：结算某季时应传「上季末」日期——当季的收入/支出属于当期损益，
+    不能既进当期结余又算进前期亏损（否则重复扣减）。
     """
     return max(ZERO, -company_balance(end))
 
@@ -313,10 +336,12 @@ def settle_quarter(year: int, quarter: int, retained: Decimal | None = None) -> 
     SystemSetting.objects.select_for_update().get(pk=1)
     if DividendSettlement.objects.filter(year=year, quarter=quarter, reversed=False).exists():
         raise ValueError(f"{year}Q{quarter} 已结算，如需重算请先冲正")
-    _, end = quarter_range(year, quarter)
+    start, end = quarter_range(year, quarter)
     pool, expenses = quarter_pool(year, quarter), quarter_expenses(year, quarter)
     result = pool - expenses
-    recovery = min(result, prior_deficit(end)) if result > 0 else ZERO
+    # 前期亏损按上季末的公司账户余额计：当季回款/贡献分配/固定费用属于当期损益，
+    # 已包含在 result 里，不能再进前期亏损（否则重复扣减）
+    recovery = min(result, prior_deficit(start - dt.timedelta(days=1))) if result > 0 else ZERO
     distributable = result - recovery
     manual_retained = q2(retained) if retained is not None else None
     retained = distributed = ZERO
@@ -328,12 +353,8 @@ def settle_quarter(year: int, quarter: int, retained: Decimal | None = None) -> 
         year=year, quarter=quarter, pool=pool, expenses=expenses, result=result,
         retained=retained, company_covered=recovery, distributed=distributed,
     )
-    if recovery:
-        CompanyEntry.objects.create(date=end, kind=CompanyEntry.Kind.ADJUST, amount=recovery,
-                                    settlement=st, note=f"{st} 弥补前期亏损")
-    if retained:
-        CompanyEntry.objects.create(date=end, kind=CompanyEntry.Kind.RETAIN, amount=retained,
-                                    settlement=st, note=f"{st} 留存")
+    # 弥补前期亏损与留存不写公司流水：全口径公司账户余额里，回款流入已天然弥补亏损、
+    # 未分配部分天然留存（见 company_balance），再记一遍会重复计算。
     if distributed:
         for partner, amt in split(distributed, [(p, p.share_ratio) for p in _dividend_partners()]):
             AccountEntry.objects.create(
@@ -658,16 +679,15 @@ def preview_quarter(year: int, quarter: int, retained: Decimal | None = None) ->
     st = DividendSettlement.objects.filter(year=year, quarter=quarter, reversed=False).first()
     if st:
         shares = [(e.partner, e.amount) for e in st.accountentry_set.select_related("partner").order_by("partner_id")]
-        # 结算时公司账户入账了弥补前期亏损（+covered）与留存（+retained），还原出结算前余额
         return {"year": year, "quarter": quarter, "pool": st.pool, "expenses": st.expenses, "result": st.result,
                 "retained": st.retained, "company_covered": st.company_covered, "distributed": st.distributed,
                 "shares": shares,
-                "company_before": company_balance(quarter_range(year, quarter)[1])
-                - st.company_covered - st.retained}
-    _, end = quarter_range(year, quarter)
+                "company_before": company_balance(quarter_range(year, quarter)[1])}
+    start, end = quarter_range(year, quarter)
     pool, expenses = quarter_pool(year, quarter), quarter_expenses(year, quarter)
     result = pool - expenses
-    prior = prior_deficit(end)
+    # 前期亏损按上季末余额计（当季收支属于当期损益，见 settle_quarter）
+    prior = prior_deficit(start - dt.timedelta(days=1))
     recovery = min(result, prior) if result > 0 else ZERO
     distributable = result - recovery
     manual_retained, retained, distributed = retained, ZERO, ZERO
