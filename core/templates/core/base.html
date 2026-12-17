@@ -198,37 +198,76 @@
   trigger.click();
 })();
 
-/* 面板弹窗内表单异步提交：POST 当前地址，取响应里的新面板替换弹窗内容并同步页面提示，
-   提交后不整页刷新（成员添加/移除、面板内保存等原地更新）。响应不含面板时（保存后跳回
-   列表、登录失效等）自动退回整页跳转。 */
+/* 弹窗内表单异步提交（全站统一）：
+   - 面板弹窗（#panelModalContent）：POST 当前地址，取响应里的新面板替换弹窗内容并同步
+     页面提示，弹窗保持打开（原地更新）。
+   - 其他弹窗：同页 POST 后关闭弹窗，就地换新页面内容区（保留滚动位置与侧栏，不整页刷新）；
+     带 data-modal-reopen 的详情弹窗操作后原地重新打开，看到更新后的详情。
+   - 响应跨页/无内容区（保存后跳回别的页面、登录失效等）时退回整页跳转。
+   注意：此脚本登录页也会加载，注释里不要出现业务词。 */
 (function () {
-  var box = document.getElementById('panelModalContent');
-  if (!box) return;
-  box.addEventListener('submit', function (e) {
+  function cleanupModals() {
+    document.querySelectorAll('.modal.show').forEach(function (m) {
+      m.classList.remove('show');
+      m.style.display = 'none';
+      m.setAttribute('aria-hidden', 'true');
+    });
+    document.querySelectorAll('.modal-backdrop').forEach(function (b) { b.remove(); });
+    document.body.classList.remove('modal-open');
+    document.body.style.removeProperty('overflow');
+    document.body.style.removeProperty('padding-right');
+  }
+  document.addEventListener('submit', function (e) {
     var form = e.target;
-    if (!(form && form.tagName === 'FORM')) return;
+    if (!(form && form.tagName === 'FORM') || e.defaultPrevented) return;
+    var modal = form.closest('.modal');
+    if (!modal) return;
     e.preventDefault();
     if (form.dataset.submitting) return;
     form.dataset.submitting = '1';
     var btns = form.querySelectorAll('button[type=submit], button:not([type])');
     btns.forEach(function (b) { b.disabled = true; });
-    fetch(window.location.href, {
-      method: 'POST', body: new FormData(form), credentials: 'same-origin',
+    var isPanel = modal.id === 'panelModal';
+    var modalId = modal.id;
+    var reopen = modal.hasAttribute('data-modal-reopen');
+    var fd = new FormData(form);
+    if (e.submitter && e.submitter.name) fd.append(e.submitter.name, e.submitter.value);
+    fetch(form.getAttribute('action') || window.location.href, {
+      method: 'POST', body: fd, credentials: 'same-origin',
       headers: { 'X-Requested-With': 'XMLHttpRequest' }
     }).then(function (r) {
       if (!r.ok) throw new Error('HTTP ' + r.status);
       return r.text().then(function (html) { return { html: html, url: r.url }; });
     }).then(function (res) {
       var doc = new DOMParser().parseFromString(res.html, 'text/html');
-      var fresh = doc.querySelector('[data-panel-modal]');
-      if (!fresh) { window.location.href = res.url || window.location.href; return; }
-      var liveMessages = document.getElementById('pageMessages');
-      var freshMessages = doc.getElementById('pageMessages');
-      if (liveMessages && freshMessages) liveMessages.innerHTML = freshMessages.innerHTML;
-      var node = document.importNode(fresh, true);
-      var old = box.querySelector('[data-panel-modal]');
-      if (old) old.replaceWith(node); else box.appendChild(node);
-      node.querySelectorAll('.card-body, form').forEach(function (el) { el.scrollTop = 0; });
+      if (isPanel) {
+        var fresh = doc.querySelector('[data-panel-modal]');
+        var box = document.getElementById('panelModalContent');
+        if (!fresh || !box) { window.location.href = res.url || window.location.href; return; }
+        var liveMessages = document.getElementById('pageMessages');
+        var freshMessages = doc.getElementById('pageMessages');
+        if (liveMessages && freshMessages) liveMessages.innerHTML = freshMessages.innerHTML;
+        var node = document.importNode(fresh, true);
+        var old = box.querySelector('[data-panel-modal]');
+        if (old) old.replaceWith(node); else box.appendChild(node);
+        node.querySelectorAll('.card-body, form').forEach(function (el) { el.scrollTop = 0; });
+        return;
+      }
+      var finalUrl = res.url || window.location.href;
+      var samePage = new URL(finalUrl).pathname === window.location.pathname;
+      var freshBody = doc.querySelector('.page-body');
+      var liveBody = document.querySelector('.page-body');
+      if (!samePage || !freshBody || !liveBody) { window.location.href = finalUrl; return; }
+      var y = window.scrollY;
+      cleanupModals();
+      liveBody.innerHTML = freshBody.innerHTML;
+      if (doc.title) document.title = doc.title;
+      history.replaceState(null, '', finalUrl);
+      window.scrollTo(0, y);
+      if (reopen) {
+        var trigger = document.querySelector('[data-bs-target="#' + modalId + '"]');
+        if (trigger) trigger.click();
+      }
     }).catch(function () {
       window.location.reload();
     }).finally(function () {

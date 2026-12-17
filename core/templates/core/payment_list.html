@@ -146,7 +146,7 @@
 </div>
 
 {% for d in details %}{% with p=d.project %}
-<div class="modal modal-blur fade" id="detail-{{ p.pk }}" tabindex="-1" aria-hidden="true">
+<div class="modal modal-blur fade" id="detail-{{ p.pk }}" tabindex="-1" aria-hidden="true" data-modal-reopen>
   <div class="modal-dialog modal-xl modal-dialog-centered modal-dialog-scrollable" role="document">
     <div class="card">
       <div class="modal-header">
