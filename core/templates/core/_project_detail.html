@@ -348,7 +348,7 @@
         </div>
 
         <div class="card">
-          <div class="card-header"><h3 class="card-title">成员分配比例与合同预期</h3>
+          <div class="card-header"><h3 class="card-title">{% if p.billing_mode == 'usage' %}成员分配比例{% else %}成员分配比例与合同预期{% endif %}</h3>
             <div class="card-subtitle ms-2">{% if p.billing_mode == 'usage' %}按每期到账即时分配{% else %}按合同额全部回款的预期{% endif %}</div></div>
           <div class="table-responsive">
           <table class="table table-vcenter card-table">
