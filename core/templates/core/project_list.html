@@ -389,7 +389,7 @@
         <button type="button" class="btn-close" data-bs-dismiss="modal" aria-label="关闭"></button>
       </div>
       <div class="modal-body">
-        {% include "core/_project_detail.html" with detail_uid=p.pk project=d.project report=d.report received=d.received pending=d.pending can_edit=False can_manage=False priority_cap=d.priority_cap priority_used=d.priority_used priority_left=d.priority_left pending_claim_total=d.pending_claim_total pending_claims=d.pending_claims assignment_rows=d.assignment_rows salaries=d.salaries progress=d.progress any_locked=d.any_locked sync_logs=d.sync_logs payments=d.payments rule_roles=d.rule_roles rule_members=d.rule_members salary_total=d.salary_total base_factor=d.base_factor %}
+        {% include "core/_project_detail.html" with detail_uid=p.pk project=d.project report=d.report received=d.received pending=d.pending can_edit=False can_manage=False priority_cap=d.priority_cap priority_used=d.priority_used priority_left=d.priority_left pending_claim_total=d.pending_claim_total pending_claims=d.pending_claims assignment_rows=d.assignment_rows salaries=d.salaries progress=d.progress any_locked=d.any_locked sync_logs=d.sync_logs payments=d.payments rule_roles=d.rule_roles rule_members=d.rule_members salary_total=d.salary_total base_factor=d.base_factor rule_digest=d.rule_digest %}
       </div>
       <div class="modal-footer">
         <button type="button" class="btn" data-bs-dismiss="modal">关闭</button>

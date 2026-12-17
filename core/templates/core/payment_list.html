@@ -155,7 +155,7 @@
         <button type="button" class="btn-close" data-bs-dismiss="modal" aria-label="关闭"></button>
       </div>
       <div class="modal-body">
-        {% include "core/_project_detail.html" with detail_uid=p.pk project=d.project report=d.detail.report received=d.detail.received pending=d.detail.pending can_edit=can_edit can_manage=d.detail.can_manage priority_cap=d.detail.priority_cap priority_used=d.detail.priority_used priority_left=d.detail.priority_left pending_claim_total=d.detail.pending_claim_total pending_claims=d.detail.pending_claims assignment_rows=d.detail.assignment_rows salaries=d.detail.salaries progress=d.detail.progress any_locked=d.detail.any_locked sync_logs=d.detail.sync_logs payments=d.detail.payments rule_roles=d.detail.rule_roles rule_members=d.detail.rule_members salary_total=d.detail.salary_total base_factor=d.detail.base_factor %}
+        {% include "core/_project_detail.html" with detail_uid=p.pk project=d.project report=d.detail.report received=d.detail.received pending=d.detail.pending can_edit=True can_manage=d.detail.can_manage priority_cap=d.detail.priority_cap priority_used=d.detail.priority_used priority_left=d.detail.priority_left pending_claim_total=d.detail.pending_claim_total pending_claims=d.detail.pending_claims assignment_rows=d.detail.assignment_rows salaries=d.detail.salaries progress=d.detail.progress any_locked=d.detail.any_locked sync_logs=d.detail.sync_logs payments=d.detail.payments rule_roles=d.detail.rule_roles rule_members=d.detail.rule_members salary_total=d.detail.salary_total base_factor=d.detail.base_factor rule_digest=d.detail.rule_digest %}
       </div>
       <div class="modal-footer">
         <button type="button" class="btn" data-bs-dismiss="modal">关闭</button>
