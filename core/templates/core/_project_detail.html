@@ -251,7 +251,7 @@
           <div class="card-header"><h3 class="card-title">各人收益</h3></div>
           <div class="table-responsive">
           <table class="table table-vcenter card-table">
-            <thead><tr><th>姓名</th><th class="num">贡献收益</th><th class="num">分红收益（参考）</th><th class="num">合计</th>{% if p.billing_mode != 'usage' %}<th class="num">合同预期贡献</th><th class="num">合同预期分红（参考）</th>{% endif %}</tr></thead>
+            <thead><tr><th>姓名</th><th class="num">实际贡献收益</th><th class="num">实际分红收益</th><th class="num">实际总收益</th>{% if p.billing_mode != 'usage' %}<th class="num">预计贡献收益</th><th class="num">预计分红收益</th>{% endif %}</tr></thead>
             <tbody>
             {% for r in report.partners %}{% if r.total or r.expected_contribution or r.expected_dividend %}
             <tr><td>{{ r.partner }}</td><td class="num">{{ r.contribution|money }}</td><td class="num">{{ r.dividend_est|money }}</td><td class="num"><b>{{ r.total|money }}</b></td>
@@ -260,7 +260,7 @@
             </tbody>
           </table>
           </div>
-          <div class="card-footer text-secondary small">分红收益（参考）= 本项目股东池 × 持股份额，未扣固定费用；实际分红以季度结算为准。股东池含尚未认领角色的金额。{% if p.billing_mode != 'usage' %} 合同预期 = 按合同额全部回款测算，不扣人员工资。{% endif %}</div>
+          <div class="card-footer text-secondary small">实际分红收益（参考）= 本项目股东池 × 持股份额，未扣固定费用；实际分红以季度结算为准。股东池含尚未认领角色的金额。{% if p.billing_mode != 'usage' %} 预计贡献/预计分红 = 按合同额全部回款测算，不扣人员工资。{% endif %}</div>
         </div>
       </div>
 
