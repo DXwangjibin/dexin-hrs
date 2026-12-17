@@ -536,7 +536,9 @@ class ViewTest(TestCase):
         self.assertContains(r, "确认分红")
         prj = Project.objects.create(code="P9", name="项目", rule=self.dev, contract_amount=D("1000"))
         self.assertContains(self.client.get(reverse("project_list"), {"panel": "detail", "pk": prj.pk}), "归档")
-        self.assertNotContains(self.client.get(reverse("settlements")), "人员管理")
+        # 菜单固定按角色模板显示：GP 默认可见「人员管理」，但看不到系统菜单（权限设置）
+        self.assertContains(self.client.get(reverse("settlements")), "人员管理")
+        self.assertNotContains(self.client.get(reverse("settlements")), "权限设置")
 
     def test_negative_and_out_of_range_values_are_rejected(self):
         self.client.force_login(self.gl)
