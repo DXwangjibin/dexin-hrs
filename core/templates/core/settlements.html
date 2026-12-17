@@ -1,56 +1,96 @@
 {% extends "core/base.html" %}
 {% load ui %}
 {% block content %}
-{% include "core/_hint.html" with text="季度结余 = 本季股东池 − 本季固定费用。盈利按持股分红（留存比例见系统参数）；亏损先由公司账户承担，余额不足时差额才按持股分摊给合伙人。预览时社保公积金费用按当前在册人员估算，确认结算时正式生成。固定费用在左侧菜单“固定费用”里核对。" %}
-<form method="get" class="card mb-3"><div class="card-body py-2 d-flex flex-wrap align-items-center gap-2 filter-bar">
-  <span class="text-secondary">年</span><input name="year" type="number" class="form-control" value="{{ year }}" style="width:100px">
+<form method="get" class="card mb-3"><div class="card-body py-2 d-flex flex-wrap align-items-center gap-2 filter-bar flex-fill">
+  <span class="text-secondary">年</span><input name="year" type="number" class="form-control form-control-sm" value="{{ year }}" style="width:90px">
   <span class="text-secondary">季度</span>
-  <select name="quarter" class="form-select">{% for q in "1234" %}<option value="{{ q }}" {% if q == quarter|stringformat:"d" %}selected{% endif %}>Q{{ q }}</option>{% endfor %}</select>
-  <button class="btn btn-primary" name="preview" value="1">{% icon 'search' 18 %}预览</button>
+  <select name="quarter" class="form-select form-select-sm" style="width:auto">{% for q in "1234" %}<option value="{{ q }}" {% if q == quarter|stringformat:"d" %}selected{% endif %}>Q{{ q }}</option>{% endfor %}</select>
+  {% if not settled and can_edit %}
+    <span class="text-secondary">公司保留</span>
+    <input name="retained" type="number" step="0.01" min="0" class="form-control form-control-sm" value="{{ retained_value }}" style="width:130px" placeholder="GP 录入">
+  {% endif %}
+  <button class="btn btn-primary btn-sm" name="preview" value="1">{% icon 'search' 16 %}重算</button>
+  {% if settled %}<span class="badge bg-green-lt">已结算</span>{% else %}<span class="badge bg-yellow-lt">未结算</span>{% endif %}
+  <div class="d-flex gap-1 align-items-center ms-auto">
+    {% if can_edit and preview and not settled %}
+      <button type="button" class="btn btn-primary btn-sm" data-bs-toggle="modal" data-bs-target="#settle-modal">{% icon 'check' 16 %}确认分红</button>
+    {% endif %}
+  </div>
 </div></form>
 
 {% if preview %}
-<div class="card mb-3">
-  <div class="card-header"><h3 class="card-title">{{ preview.year }}Q{{ preview.quarter }} 结算预览</h3>
-    {% if settled %}<span class="badge bg-green-lt ms-2">已结算</span>{% else %}<span class="badge bg-yellow-lt ms-2">未结算</span>{% endif %}</div>
-  <div class="card-body">
-    <div class="row g-3">
-      <div class="col-lg-5">
-        <table class="table table-sm mb-0">
-          <tr><td>股东池</td><td class="num">{{ preview.pool|money }}</td></tr>
-          <tr><td>固定费用</td><td class="num">−{{ preview.expenses|amount }}</td></tr>
-          <tr class="total-row"><td>季度结余</td><td class="num">{{ preview.result|money }}</td></tr>
-          <tr><td>公司账户余额（结算前）</td><td class="num">{{ preview.company_before|money }}</td></tr>
-          <tr><td>公司账户承担亏损</td><td class="num">{{ preview.company_covered|money }}</td></tr>
-          <tr><td>留存公司</td><td class="num">{{ preview.retained|money }}</td></tr>
-          <tr class="total-row"><td>分给合伙人</td><td class="num">{{ preview.distributed|money }}</td></tr>
-        </table>
-      </div>
-      <div class="col-lg-7">
-        {% if preview.shares %}
-        <table class="table table-sm mb-0"><thead><tr><th>合伙人</th><th class="num">持股</th><th class="num">分红</th><th style="width:35%"></th></tr></thead>
-        <tbody>{% for p, a in preview.shares %}<tr><td>{{ p }}</td><td class="num">{{ p.share_ratio|pct }}</td><td class="num">{{ a|money }}</td>
-          <td><div class="progress progress-sm"><div class="progress-bar {% if a < 0 %}bg-danger{% endif %}" style="width:{{ p.share_ratio|ratio:1 }}%"></div></div></td></tr>{% endfor %}</tbody>
-        </table>
-        {% else %}<div class="empty">本季无可分配金额</div>{% endif %}
-      </div>
+<div class="row row-cards row-cols-2 row-cols-xl-4 mb-3">
+  <div class="col"><div class="card card-sm kpi"><div class="card-body">
+    <div class="subheader mb-1">股东池</div>
+    <div class="h1">{{ preview.pool|money }}</div>
+    <div class="text-secondary small text-truncate" title="本季回款归股东部分">本季回款归股东部分</div>
+  </div></div></div>
+  <div class="col"><div class="card card-sm kpi"><div class="card-body">
+    <div class="subheader mb-1">固定费用</div>
+    <div class="h1">{{ preview.expenses|money }}</div>
+    <div class="text-secondary small text-truncate" title="本季公司列支费用">本季公司列支费用</div>
+  </div></div></div>
+  <div class="col"><div class="card card-sm kpi"><div class="card-body">
+    <div class="subheader mb-1">季度结余</div>
+    <div class="h1">{{ preview.result|money }}</div>
+    <div class="text-secondary small text-truncate" title="股东池 − 固定费用">股东池 − 固定费用</div>
+  </div></div></div>
+  <div class="col"><div class="card card-sm kpi"><div class="card-body">
+    <div class="subheader mb-1">最终可分配金额</div>
+    <div class="h1">{{ preview.distributed|money }}</div>
+    <div class="text-secondary small text-truncate" title="季度结余 − 公司保留{% if preview.company_covered %} + 公司承担亏损{% endif %}">季度结余 − 公司保留{% if preview.company_covered %} + 公司承担亏损{% endif %}</div>
+  </div></div></div>
+</div>
+
+<div class="card section-card mb-3">
+  <div class="card-header"><h3 class="card-title">{% icon 'building-bank' 18 %} 分配明细</h3>
+    <div class="card-subtitle ms-2">{{ preview.year }}Q{{ preview.quarter }}：结余为正时先扣公司保留，其余按股权比例分红；结余为负时先由公司账户承担，不足部分按持股分摊（负数分红）</div></div>
+  <div class="table-responsive table-frame">
+  <table class="table table-vcenter card-table">
+    <thead><tr><th>股东</th><th class="num">股权比例</th><th class="num">分红金额</th><th style="width:30%"></th></tr></thead>
+    <tbody>
+    {% for p, a in preview.shares %}
+    <tr><td><b>{{ p }}</b></td><td class="num">{{ p.share_ratio|pct }}</td><td class="num">{{ a|money }}</td>
+      <td><div class="progress progress-sm"><div class="progress-bar {% if a < 0 %}bg-danger{% else %}bg-success{% endif %}" style="width:{{ p.share_ratio|ratio:1 }}%"></div></div></td></tr>
+    {% empty %}<tr><td colspan="4" class="empty">本季无可分配金额</td></tr>{% endfor %}
+    </tbody>
+    {% if preview.shares %}<tfoot><tr class="total-row"><td colspan="2">合计（最终可分配金额）</td><td class="num">{{ preview.distributed|money }}</td><td></td></tr></tfoot>{% endif %}
+  </table>
+  </div>
+  <div class="card-footer text-secondary small">公司账户余额（结算前）{{ preview.company_before|money }}{% if preview.company_covered %}；公司账户承担亏损 {{ preview.company_covered|money }}{% endif %}。确认分红后：公司账户出账、各股东个人账户入账；本季到账与固定费用锁定，修改需先冲正。</div>
+</div>
+
+{% if can_edit and not settled %}
+<div class="modal modal-blur fade" id="settle-modal" tabindex="-1" aria-hidden="true">
+  <div class="modal-dialog modal-sm modal-dialog-centered" role="document">
+    <div class="card">
+      <div class="modal-header"><h5 class="modal-title">确认分红</h5>
+        <button type="button" class="btn-close" data-bs-dismiss="modal" aria-label="关闭"></button></div>
+      <form method="post">{% csrf_token %}
+        <input type="hidden" name="action" value="settle">
+        <input type="hidden" name="year" value="{{ preview.year }}"><input type="hidden" name="quarter" value="{{ preview.quarter }}">
+        <input type="hidden" name="retained" value="{{ retained_value }}">
+        <div class="modal-body">
+          <div class="mb-2">{{ preview.year }}Q{{ preview.quarter }}：股东池 <b>{{ preview.pool|money }}</b> − 固定费用 <b>{{ preview.expenses|money }}</b>
+            = 结余 <b>{{ preview.result|money }}</b>；公司保留 <b>{{ preview.retained|money }}</b>；最终可分配 <b>{{ preview.distributed|money }}</b>。</div>
+          <div class="text-secondary small">确认后：公司账户出账、各股东个人账户入账（按股权比例）；本季到账与固定费用锁定，修改需先冲正。</div>
+        </div>
+        <div class="modal-footer">
+          <button type="button" class="btn" data-bs-dismiss="modal">取消</button>
+          <button class="btn btn-primary">{% icon 'check' 16 %}确认分红</button>
+        </div>
+      </form>
     </div>
   </div>
-  {% if can_edit and not settled %}
-  <form method="post" onsubmit="return confirm('确认结算 {{ preview.year }}Q{{ preview.quarter }}？结算后本季到账和固定费用将锁定，修改需先冲正。')" class="card-footer d-flex flex-wrap align-items-center gap-3">{% csrf_token %}
-    <input type="hidden" name="action" value="settle">
-    <input type="hidden" name="year" value="{{ preview.year }}"><input type="hidden" name="quarter" value="{{ preview.quarter }}">
-    <button class="btn btn-primary">{% icon 'check' 18 %}确认结算</button> <span class="text-secondary small">结算后本季到账和固定费用锁定，修改需先冲正。</span>
-  </form>
-  {% endif %}
 </div>
+{% endif %}
 {% endif %}
 
 <div class="card">
   <div class="card-header"><h3 class="card-title">结算记录</h3></div>
   <div class="table-responsive">
   <table class="table table-vcenter card-table">
-    <thead><tr><th>季度</th><th class="num">股东池</th><th class="num">固定费用</th><th class="num">结余</th><th class="num">公司承担</th><th class="num">留存</th><th class="num">分给合伙人</th><th>状态</th><th>结算时间</th><th></th></tr></thead>
+    <thead><tr><th>季度</th><th class="num">股东池</th><th class="num">固定费用</th><th class="num">结余</th><th class="num">公司承担</th><th class="num">公司保留</th><th class="num">分给股东</th><th>状态</th><th>结算时间</th><th></th></tr></thead>
     <tbody>
     {% for s in settlements %}
     <tr>
@@ -58,7 +98,7 @@
       <td class="num">{{ s.result|money }}</td><td class="num">{{ s.company_covered|money }}</td>
       <td class="num">{{ s.retained|money }}</td><td class="num"><b>{{ s.distributed|money }}</b></td>
       <td>{% if s.reversed %}<span class="badge bg-secondary-lt">已冲正</span>{% else %}<span class="badge bg-green-lt">有效</span>{% endif %}</td><td class="text-secondary">{{ s.created_at|date:"Y-m-d H:i" }}</td>
-      <td>{% if can_edit and not s.reversed %}<form method="post" onsubmit="return confirm('确定冲正 {{ s }}？')" class="m-0">{% csrf_token %}
+      <td>{% if not readonly and not s.reversed %}<form method="post" onsubmit="return confirm('确定冲正 {{ s }}？')" class="m-0">{% csrf_token %}
         <input type="hidden" name="action" value="reverse"><input type="hidden" name="pk" value="{{ s.pk }}">
         <button class="btn btn-sm btn-outline-danger">{% icon 'arrow-back-up' 16 %}冲正</button></form>{% endif %}</td>
     </tr>

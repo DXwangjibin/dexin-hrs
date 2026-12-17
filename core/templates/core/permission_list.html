@@ -1,0 +1,76 @@
+{% extends "core/base.html" %}
+{% load ui %}
+{% block pretitle %}<div class="page-pretitle">系统</div>{% endblock %}
+{% block content %}
+{% if panel == 'perm' and target %}
+<div class="card mb-3" data-panel-modal><div class="card-status-top bg-primary"></div>
+  <div class="card-header">
+    <h3 class="card-title">菜单权限：{{ target.user.username }}{% if target.person %}（{{ target.person.name }}）{% endif %}</h3>
+    <div class="card-subtitle ms-2">{{ target.role }}</div>
+    <div class="card-actions"><a class="btn btn-sm" href="{{ request.path }}">关闭</a></div>
+  </div>
+  <form method="post">{% csrf_token %}
+    <input type="hidden" name="pk" value="{{ target.user.pk }}">
+    <div class="card-body">
+      {% if target.is_super %}
+      <div class="alert alert-info mb-0">超级管理员始终拥有全部菜单权限，无需单独配置。</div>
+      {% else %}
+      <div class="text-secondary small mb-3">
+        菜单权限只决定该账号在侧栏能看到并访问哪些页面；业务数据的可编辑/只读与数据可见范围仍按角色和系统参数。
+        未勾选的菜单不在侧栏显示，直接输入地址也会被拦截并返回“我的主页”；角色本身无权访问的菜单不可勾选。
+      </div>
+      {% for g in groups_ui %}
+      <div class="mb-3">
+        <div class="subheader mb-2">{{ g.name }}</div>
+        <div class="d-flex flex-wrap gap-3">
+          {% for it in g.items %}
+          <label class="form-check form-check-inline m-0{% if it.disabled %} text-secondary{% endif %}">
+            <input class="form-check-input" type="checkbox" name="menus" value="{{ it.name }}"{% if it.checked %} checked{% endif %}{% if it.disabled %} disabled{% endif %}>
+            <span class="form-check-label">{{ it.label }}{% if it.note %}<span class="small ms-1">（{{ it.note }}）</span>{% endif %}</span>
+          </label>
+          {% endfor %}
+        </div>
+      </div>
+      {% endfor %}
+      {% endif %}
+    </div>
+    <div class="card-footer d-flex gap-2">
+      {% if not target.is_super %}
+      <button class="btn btn-primary" name="action" value="save">{% icon 'check' 18 %}保存</button>
+      <button class="btn" name="action" value="reset" onclick="return confirm('确定恢复该账号为按角色默认菜单权限？')">恢复默认</button>
+      {% endif %}
+      <a class="btn" href="{{ request.path }}">取消</a>
+    </div>
+  </form>
+</div>
+{% endif %}
+
+<div class="card">
+  <div class="card-header"><h3 class="card-title">账号菜单权限</h3>
+    <div class="card-subtitle ms-2">为每个登录账号分配可访问的菜单页面，仅管理员可见</div></div>
+  <div class="table-responsive">
+  <table class="table table-vcenter card-table">
+    <thead><tr><th>账号</th><th>人员</th><th>角色</th><th>菜单权限</th><th class="w-1 text-end col-actions">操作</th></tr></thead>
+    <tbody>
+    {% for r in rows %}
+    <tr>
+      <td><b>{{ r.user.username }}</b>{% if not r.user.is_active %} <span class="badge bg-secondary-lt">停用</span>{% endif %}</td>
+      <td class="text-nowrap">{{ r.person.name|default:"—" }}</td>
+      <td class="text-nowrap">{{ r.role }}</td>
+      <td>
+        {% if r.is_super %}<span class="badge bg-blue-lt">全部菜单</span>
+        {% elif r.custom %}<span class="badge bg-amber-lt">自定义 {{ r.allowed|length }} 项</span>
+        {% else %}<span class="badge bg-secondary-lt">按角色默认 {{ r.allowed|length }} 项</span>{% endif %}
+        <div class="small text-secondary mt-1">{{ r.allowed_labels|join:"、" }}</div>
+      </td>
+      <td class="text-end text-nowrap col-actions">
+        {% if r.is_super %}<span class="text-secondary small">无需配置</span>
+        {% else %}<a class="btn btn-sm" href="?panel=perm&amp;pk={{ r.user.pk }}">{% icon 'lock' 16 %}设置权限</a>{% endif %}
+      </td>
+    </tr>
+    {% empty %}<tr><td colspan="5" class="empty">暂无账号</td></tr>{% endfor %}
+    </tbody>
+  </table>
+  </div>
+</div>
+{% endblock %}

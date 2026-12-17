@@ -1,190 +1,386 @@
 {% load ui %}
-{% with p=project %}
-<div class="row row-cards mb-3">
-  <div class="col-6 col-lg-3"><div class="card card-sm kpi"><div class="card-body">
-    <div class="subheader">合同额</div><div class="h2 mb-0">{{ p.contract_amount|money }}</div>
-    <div class="text-secondary small">签订 {{ p.sign_date|date:"Y-m-d"|default:"-" }}</div></div></div></div>
-  <div class="col-6 col-lg-3"><div class="card card-sm kpi"><div class="card-body">
-    <div class="subheader">分配基数</div><div class="h2 mb-0">{{ p.base_amount|money }}</div>
-    <div class="text-secondary small">居间费 {{ p.intermediary_fee|money }}</div></div></div></div>
-  <div class="col-6 col-lg-3"><div class="card card-sm kpi"><div class="card-body">
-    <div class="subheader">已到账</div><div class="h2 mb-0 text-success">{{ received|money }}</div>
-    <div class="progress progress-sm mt-2"><div class="progress-bar bg-success" style="width:{{ received|ratio:p.contract_amount }}%"></div></div>
-    <div class="text-secondary small mt-1">回款率 {{ received|ratio:p.contract_amount }}%</div></div></div></div>
-  <div class="col-6 col-lg-3"><div class="card card-sm kpi"><div class="card-body">
-    <div class="subheader">待回款</div><div class="h2 mb-0 text-warning">{{ pending|money }}</div>
-    <div class="text-secondary small">共 {{ report.stages|length }} 个付款阶段</div></div></div></div>
-</div>
-
-{% if can_edit %}
-<div class="card mb-3">
-  <div class="card-body d-flex flex-wrap align-items-center gap-2">
-    <span class="text-secondary">项目状态：<b>{{ p.get_status_display }}</b>{% if p.initiator %} · 发起人 {{ p.initiator }}{% endif %}</span>
-    <div class="ms-auto d-flex flex-wrap gap-2">
-      {% if p.status == 'pending' %}
-      <form method="post" action="{% url 'project_approve' p.pk %}" class="d-inline">{% csrf_token %}
-        <input type="hidden" name="action" value="approve"><input type="hidden" name="next" value="{{ request.get_full_path }}">
-        <button class="btn btn-success">{% icon 'check' 18 %}审核通过</button></form>
-      {% endif %}
-      {% if p.status == 'active' %}
-      <form method="post" action="{% url 'project_approve' p.pk %}" class="d-inline">{% csrf_token %}
-        <input type="hidden" name="action" value="done"><input type="hidden" name="next" value="{{ request.get_full_path }}">
-        <button class="btn">标记已完结</button></form>
-      <form method="post" action="{% url 'project_approve' p.pk %}" class="d-inline">{% csrf_token %}
-        <input type="hidden" name="action" value="archive"><input type="hidden" name="next" value="{{ request.get_full_path }}">
-        <button class="btn">归档</button></form>
-      {% else %}
-      <form method="post" action="{% url 'project_approve' p.pk %}" class="d-inline">{% csrf_token %}
-        <input type="hidden" name="action" value="reopen"><input type="hidden" name="next" value="{{ request.get_full_path }}">
-        <button class="btn">重新开放</button></form>
-      {% endif %}
-    </div>
-  </div>
-</div>
-{% endif %}
-
-{% if pending_claims and can_manage %}
-<div class="card mb-3"><div class="card-status-top bg-yellow"></div>
-  <div class="card-header"><h3 class="card-title">{% icon 'clock' 18 %} 待审批的加入申请</h3></div>
-  <div class="table-responsive"><table class="table table-vcenter card-table">
-    <thead><tr><th>申请人</th><th>角色</th><th class="num">期望占比</th><th>备注</th><th class="w-1"></th></tr></thead>
-    <tbody>
-    {% for a in pending_claims %}
-    <tr><td>{{ a.partner }}</td><td>{{ a.role.name }}</td><td class="num">{{ a.percent|pct }}</td><td class="text-secondary">{{ a.note }}</td>
-        <td class="text-end text-nowrap">
-          <form method="post" action="{% url 'assignment_decide' a.pk %}" class="d-inline">{% csrf_token %}
-            <input type="hidden" name="action" value="approve"><input type="hidden" name="next" value="{{ request.get_full_path }}">
-            <button class="btn btn-sm btn-primary">通过</button></form>
-          <form method="post" action="{% url 'assignment_decide' a.pk %}" class="d-inline">{% csrf_token %}
-            <input type="hidden" name="action" value="reject"><input type="hidden" name="next" value="{{ request.get_full_path }}">
-            <button class="btn btn-sm btn-outline-danger">拒绝</button></form>
-        </td></tr>
-    {% endfor %}
-    </tbody>
-  </table></div>
-  <div class="card-footer text-secondary small">通过时该角色已确认占比合计必须等于 1；通过后自动重算已到账阶段的分配。</div>
-</div>
-{% endif %}
-
-{% if priority_cap %}
-<div class="alert alert-info mb-3">
-  优先贡献分配额度 <b>{{ priority_cap|money }}</b>（按项目累计回款）：已用 <b>{{ priority_used|money }}</b>，剩余 <b>{{ priority_left|money }}</b>。
-  额度内回款全部归贡献收益，不扣人员工资；超出额度的部分回归贡献收益与分红收益的比例机制。
-  {% if pending_claim_total %}其中 <b>{{ pending_claim_total|money }}</b> 因角色尚未认领而暂挂，认领确认后自动补记。{% endif %}
-</div>
-{% endif %}
-
-{% if p.billing_mode == 'usage' %}
-<div class="card mb-3">
-  <div class="card-header"><h3 class="card-title">周边系统同步</h3>
-    <div class="card-subtitle ms-2">应收款由本系统拉取；回款金额仍在“回款”面板手工登记</div></div>
-  <div class="card-body">
-    {% if p.usage_api_url %}
-    <div class="text-secondary small mb-2">接口地址 <code>{{ p.usage_api_url }}</code> · 随量比例 {{ p.usage_rate|pct }} · 业务流水字段 {{ p.usage_amount_path }}</div>
-    {% else %}
-    <div class="alert alert-warning mb-2">还没有配置周边系统接口地址：只能在“编辑”面板手工补录计划金额。</div>
-    {% endif %}
-    {% if sync_logs %}
-    <div class="table-responsive"><table class="table table-sm card-table mb-0">
-      <thead><tr><th>时间</th><th>期间</th><th>结果</th><th class="num">HTTP</th><th class="num">耗时</th><th>说明</th></tr></thead>
-      <tbody>
-      {% for g in sync_logs %}
-      <tr><td class="text-nowrap">{{ g.created_at|date:"Y-m-d H:i" }}</td><td>{{ g.period_key|default:"-" }}</td>
-        <td>{% if g.result == 'ok' %}<span class="badge bg-green-lt">成功</span>{% elif g.result == 'skipped' %}<span class="badge bg-secondary-lt">跳过</span>{% else %}<span class="badge bg-red-lt">失败</span>{% endif %}</td>
-        <td class="num">{{ g.http_status|default_if_none:"-" }}</td><td class="num">{{ g.elapsed_ms|default_if_none:"-" }} ms</td>
-        <td class="text-secondary small">{{ g.message }}</td></tr>
-      {% endfor %}
-      </tbody>
-    </table></div>
-    {% endif %}
-  </div>
-</div>
-{% endif %}
-
-<div class="card mb-3">
-  <div class="card-header"><h3 class="card-title">付款阶段与分配</h3></div>
-  <div class="table-responsive">
-  <table class="table table-vcenter card-table">
-    <thead><tr><th>阶段</th><th class="num">计划金额</th><th>计划日期</th><th class="num">到账金额</th><th>到账</th><th class="num">分配基数</th>{% if priority_cap %}<th class="num">额度内基数</th><th class="num">额度外基数</th><th class="num">待认领</th>{% endif %}<th class="num">股东池</th><th>贡献人分配</th></tr></thead>
-    <tbody>
-    {% for row in report.stages %}{% with s=row.stage bd=row.breakdown %}
-    <tr>
-      <td><b>第{{ s.seq }}期</b> {{ s.name }}</td><td class="num">{{ s.planned_amount|money }}</td><td>{{ s.planned_date|date:"Y-m-d"|default:"-" }}</td>
-      <td class="num">{{ s.received_amount|money }}</td>
-      <td>{% if s.received_date %}<span class="badge bg-green-lt">{{ s.received_date|date:"Y-m-d" }}</span>{% else %}<span class="badge bg-secondary-lt">未到账</span>{% endif %}{% if row.locked %} <span class="badge bg-secondary-lt">已结算锁定</span>{% endif %}</td>
-      <td class="num">{{ bd.base|money }}</td>
-      {% if priority_cap %}<td class="num">{{ bd.within_base|money }}</td><td class="num">{{ bd.beyond_base|money }}</td><td class="num">{{ bd.pending_claim|money }}</td>{% endif %}
-      <td class="num">{{ bd.shareholder_pool|money }}</td>
-      <td class="small">{% for rs in bd.roles %}<div><span class="text-secondary">{{ rs.role.name }}</span> <b>{{ rs.net|money }}</b>{% if rs.priority %} <span class="text-secondary">（含额度内 {{ rs.priority|money }}）</span>{% endif %}{% if rs.salary_deduct %} <span class="text-secondary">（已扣工资 {{ rs.salary_deduct|money }}）</span>{% endif %}：{% for pp, a in rs.partners %}{{ pp }} {{ a|money }}{% if not forloop.last %}、{% endif %}{% empty %}<span class="amt-neg">未分工</span>{% endfor %}</div>{% endfor %}</td>
-    </tr>
-    {% endwith %}{% empty %}<tr><td colspan="{% if priority_cap %}11{% else %}8{% endif %}" class="empty">暂无阶段</td></tr>{% endfor %}
-    </tbody>
-  </table>
-  </div>
-  <div class="card-footer text-secondary small">付款阶段、项目分工和人员工资在“项目管理”的编辑、成员面板里维护（需 GL 权限）。尚未认领的角色金额：额度外部分并入股东池，额度内部分暂挂待认领，认领确认后自动重算。{% if any_locked %}已结算季度的到账已锁定，要修改请先到“季度结算”冲正该季度。{% endif %}</div>
-</div>
-
-<div class="row row-cards">
-<div class="col-xl-8">
+{% with p=project u=detail_uid|default:'pd' %}
 <div class="card">
-  <div class="card-header"><h3 class="card-title">各人收益</h3></div>
-  <div class="table-responsive">
-  <table class="table table-vcenter card-table">
-    <thead><tr><th>姓名</th><th class="num">贡献收益</th><th class="num">分红收益（参考）</th><th class="num">合计</th><th class="num">合同预期贡献</th><th class="num">合同预期分红（参考）</th></tr></thead>
-    <tbody>
-    {% for r in report.partners %}{% if r.total or r.expected_contribution or r.expected_dividend %}
-    <tr><td>{{ r.partner }}</td><td class="num">{{ r.contribution|money }}</td><td class="num">{{ r.dividend_est|money }}</td><td class="num"><b>{{ r.total|money }}</b></td>
-        <td class="num text-secondary">{{ r.expected_contribution|money }}</td><td class="num text-secondary">{{ r.expected_dividend|money }}</td></tr>
-    {% endif %}{% endfor %}
-    </tbody>
-  </table>
-  </div>
-  <div class="card-footer text-secondary small">分红收益（参考）= 本项目股东池 × 持股份额，未扣固定费用；实际分红以季度结算为准。股东池含尚未认领角色的金额。合同预期按合同额全部回款计算，不扣人员工资。</div>
-</div>
-</div>
-<div class="col-xl-4">
-<div class="card mb-3">
-  <div class="card-header"><h3 class="card-title">项目分工</h3><div class="card-subtitle ms-2">已确认</div></div>
-  <table class="table table-vcenter card-table">
-    <thead><tr><th>角色</th><th>贡献人</th><th class="num">实际占比</th></tr></thead>
-    <tbody>
-    {% for r in assignment_rows %}<tr><td>{{ r.assignment.role.name }}</td><td>{{ r.assignment.partner }}</td><td class="num">{{ r.ratio|pct }}</td></tr>
-    {% empty %}<tr><td colspan="3" class="empty">未分工</td></tr>{% endfor %}
-    </tbody>
-  </table>
-  <div class="card-footer text-secondary small">实际占比 = 该贡献人按分配规则分到的金额 ÷ 项目分配基数（按合同额全部回款计算，不扣人员工资）。</div>
-</div>
-{% if salaries %}
-<div class="card">
-  <div class="card-header"><h3 class="card-title">项目人员工资</h3></div>
-  <table class="table table-vcenter card-table">
-    <thead><tr><th>日期</th><th class="num">金额</th><th>说明</th></tr></thead>
-    <tbody>{% for s in salaries %}<tr><td>{{ s.date|date:"Y-m-d" }}</td><td class="num">{{ s.amount|money }}</td><td>{{ s.note }}</td></tr>{% endfor %}</tbody>
-  </table>
-</div>
-{% endif %}
-</div>
-</div>
-
-<div class="card mt-3">
-  <div class="card-header"><h3 class="card-title">项目进展</h3></div>
-  <div class="card-body">
-    {% if can_manage %}
-    <form method="post" action="{% url 'project_progress' p.pk %}" class="d-flex flex-wrap gap-2 align-items-center mb-3">{% csrf_token %}
-      <input type="hidden" name="next" value="{{ request.get_full_path }}">
-      <input type="date" name="date" class="form-control" style="width:auto" value="{% now 'Y-m-d' %}">
-      <input name="content" class="form-control" style="min-width:280px" placeholder="进展内容" required>
-      <label class="form-check mb-0"><input type="checkbox" class="form-check-input" name="milestone"><span class="form-check-label">里程碑</span></label>
-      <button class="btn btn-primary">登记进展</button>
-    </form>
-    {% endif %}
-    <ul class="list-unstyled mb-0">
-      {% for g in progress %}
-      <li class="d-flex gap-2 py-2 border-bottom"><span class="text-secondary" style="min-width:96px">{{ g.date|date:"Y-m-d" }}</span>
-        <span>{% if g.milestone %}<span class="badge bg-yellow-lt me-1">里程碑</span>{% endif %}{{ g.content }}</span>
-        <span class="text-secondary ms-auto small">{{ g.author.get_username|default:"" }}</span></li>
-      {% empty %}<li class="text-secondary">暂无进展记录</li>{% endfor %}
+  <div class="card-header">
+    <ul class="nav nav-tabs card-header-tabs" role="tablist">
+      <li class="nav-item" role="presentation"><a class="nav-link active" data-bs-toggle="tab" href="#pd-info-{{ u }}" role="tab" aria-selected="true">项目信息</a></li>
+      <li class="nav-item" role="presentation"><a class="nav-link" data-bs-toggle="tab" href="#pd-team-{{ u }}" role="tab" aria-selected="false">人员分工</a></li>
+      <li class="nav-item" role="presentation"><a class="nav-link" data-bs-toggle="tab" href="#pd-progress-{{ u }}" role="tab" aria-selected="false">回款进展</a></li>
+      <li class="nav-item" role="presentation"><a class="nav-link" data-bs-toggle="tab" href="#pd-income-{{ u }}" role="tab" aria-selected="false">收益分配</a></li>
+      <li class="nav-item" role="presentation"><a class="nav-link" data-bs-toggle="tab" href="#pd-rule-{{ u }}" role="tab" aria-selected="false">分配规则</a></li>
     </ul>
+  </div>
+  <div class="card-body">
+    <div class="tab-content">
+
+      {# TAB1：项目信息 + 阶段信息（固定合同）/ 随量原则（随量项目） #}
+      <div class="tab-pane fade show active" id="pd-info-{{ u }}" role="tabpanel">
+        <div class="card mb-3">
+          <div class="card-header"><h3 class="card-title">项目信息</h3></div>
+          <div class="card-body">
+            <div class="row gy-3">
+              <div class="col-sm-6 col-lg-4"><div class="subheader">项目编号</div><div>{{ p.code }}</div></div>
+              <div class="col-sm-6 col-lg-4"><div class="subheader">项目名称</div><div>{{ p.name }}</div></div>
+              <div class="col-sm-6 col-lg-4"><div class="subheader">分配规则</div><div>{{ p.rule }}</div></div>
+              <div class="col-sm-6 col-lg-4"><div class="subheader">项目状态</div><div>{{ p.get_status_display }}</div></div>
+              {% if p.initiator %}<div class="col-sm-6 col-lg-4"><div class="subheader">发起人</div><div>{{ p.initiator }}</div></div>{% endif %}
+              <div class="col-sm-6 col-lg-4"><div class="subheader">合同类型</div><div>{% if p.billing_mode == 'usage' %}随量·{{ p.get_usage_cycle_display }}{% else %}固定合同{% endif %}</div></div>
+              {% if p.billing_mode != 'usage' %}
+              <div class="col-sm-6 col-lg-4"><div class="subheader">签订日期</div><div>{{ p.sign_date|date:"Y-m-d"|default:"-" }}</div></div>
+              <div class="col-sm-6 col-lg-4"><div class="subheader">合同额</div><div>{{ p.contract_amount|money }}</div></div>
+              <div class="col-sm-6 col-lg-4"><div class="subheader">居间费</div><div>{{ p.intermediary_fee|money }}</div></div>
+              <div class="col-sm-6 col-lg-4"><div class="subheader">分配基数</div><div>{{ p.base_amount|money }}</div></div>
+              {% else %}
+              <div class="col-sm-6 col-lg-4"><div class="subheader">随量比例</div><div>{{ p.usage_rate|pct }}</div></div>
+              <div class="col-sm-6 col-lg-4"><div class="subheader">业务流水字段</div><div>{{ p.usage_amount_path|default:"-" }}</div></div>
+              {% endif %}
+            </div>
+          </div>
+        </div>
+
+        {% if p.billing_mode != 'usage' %}
+        <div class="card">
+          <div class="card-header"><h3 class="card-title">付款阶段</h3>
+            <div class="card-subtitle ms-2">共 {{ report.stages|length }} 期 · 已到账 {{ received|money }} · 待回款 {{ pending|money }}</div></div>
+          <div class="table-responsive">
+          <table class="table table-vcenter card-table">
+            <thead><tr><th>阶段</th><th class="num">计划金额</th><th>计划日期</th><th class="num">到账金额</th><th>到账日期</th><th>状态</th></tr></thead>
+            <tbody>
+            {% for row in report.stages %}{% with s=row.stage %}
+            <tr>
+              <td><b>第{{ s.seq }}期</b> {{ s.name }}</td>
+              <td class="num">{{ s.planned_amount|money }}</td>
+              <td>{{ s.planned_date|date:"Y-m-d"|default:"-" }}</td>
+              <td class="num">{{ s.received_amount|money }}</td>
+              <td>{{ s.received_date|date:"Y-m-d"|default:"—" }}</td>
+              <td>{% if s.received_date %}<span class="badge bg-green-lt">已到账</span>{% else %}<span class="badge bg-secondary-lt">未到账</span>{% endif %}{% if row.locked %} <span class="badge bg-secondary-lt">已结算锁定</span>{% endif %}</td>
+            </tr>
+            {% endwith %}{% empty %}<tr><td colspan="6" class="empty">暂无阶段</td></tr>{% endfor %}
+            </tbody>
+          </table>
+          </div>
+        </div>
+        {% else %}
+        <div class="card">
+          <div class="card-header"><h3 class="card-title">随量计费原则</h3></div>
+          <div class="card-body">
+            <div class="row gy-3">
+              <div class="col-sm-6 col-lg-4"><div class="subheader">计费方式</div><div>业务流水 × 随量比例</div></div>
+              <div class="col-sm-6 col-lg-4"><div class="subheader">拉取周期</div><div>{{ p.get_usage_cycle_display }}</div></div>
+              <div class="col-sm-6 col-lg-4"><div class="subheader">累计已到账</div><div>{{ received|money }}</div></div>
+              <div class="col-12"><div class="subheader">周边系统接口</div>
+                <div>{% if p.usage_api_url %}<code>{{ p.usage_api_url }}</code>{% else %}<span class="text-danger">未配置接口地址，只能手工补录计划金额</span>{% endif %}</div></div>
+            </div>
+            <div class="text-secondary small mt-3">没有合同额与固定付款阶段：应收款按期由系统向周边系统拉取（金额 = 业务流水 × 随量比例），回款金额在“回款管理”手工登记。</div>
+          </div>
+        </div>
+        {% endif %}
+
+        {% if can_edit %}
+        <div class="card mt-3">
+          <div class="card-body d-flex flex-wrap align-items-center gap-2">
+            <span class="text-secondary">项目状态：<b>{{ p.get_status_display }}</b>{% if p.initiator %} · 发起人 {{ p.initiator }}{% endif %}</span>
+            <div class="ms-auto d-flex flex-wrap gap-2">
+              {% if p.status == 'pending' %}
+              <form method="post" action="{% url 'project_approve' p.pk %}" class="d-inline">{% csrf_token %}
+                <input type="hidden" name="action" value="approve"><input type="hidden" name="next" value="{{ request.get_full_path }}">
+                <button class="btn btn-success">{% icon 'check' 18 %}审核通过</button></form>
+              {% endif %}
+              {% if p.status == 'active' %}
+              <form method="post" action="{% url 'project_approve' p.pk %}" class="d-inline">{% csrf_token %}
+                <input type="hidden" name="action" value="done"><input type="hidden" name="next" value="{{ request.get_full_path }}">
+                <button class="btn">标记已完结</button></form>
+              <form method="post" action="{% url 'project_approve' p.pk %}" class="d-inline">{% csrf_token %}
+                <input type="hidden" name="action" value="archive"><input type="hidden" name="next" value="{{ request.get_full_path }}">
+                <button class="btn">归档</button></form>
+              {% else %}
+              <form method="post" action="{% url 'project_approve' p.pk %}" class="d-inline">{% csrf_token %}
+                <input type="hidden" name="action" value="reopen"><input type="hidden" name="next" value="{{ request.get_full_path }}">
+                <button class="btn">重新开放</button></form>
+              {% endif %}
+            </div>
+          </div>
+        </div>
+        {% endif %}
+      </div>
+
+      {# TAB2：人员分工 + 贡献比例算法（不含分红） #}
+      <div class="tab-pane fade" id="pd-team-{{ u }}" role="tabpanel">
+        {% if pending_claims and can_manage %}
+        <div class="card mb-3"><div class="card-status-top bg-yellow"></div>
+          <div class="card-header"><h3 class="card-title">{% icon 'clock' 18 %} 待审批的加入申请</h3></div>
+          <div class="table-responsive"><table class="table table-vcenter card-table">
+            <thead><tr><th>申请人</th><th>角色</th><th class="num">期望占比</th><th>备注</th><th class="w-1"></th></tr></thead>
+            <tbody>
+            {% for a in pending_claims %}
+            <tr><td>{{ a.partner }}</td><td>{{ a.role.name }}</td><td class="num">{{ a.percent|pct }}</td><td class="text-secondary">{{ a.note }}</td>
+                <td class="text-end text-nowrap">
+                  <form method="post" action="{% url 'assignment_decide' a.pk %}" class="d-inline">{% csrf_token %}
+                    <input type="hidden" name="action" value="approve"><input type="hidden" name="next" value="{{ request.get_full_path }}">
+                    <button class="btn btn-sm btn-primary">通过</button></form>
+                  <form method="post" action="{% url 'assignment_decide' a.pk %}" class="d-inline">{% csrf_token %}
+                    <input type="hidden" name="action" value="reject"><input type="hidden" name="next" value="{{ request.get_full_path }}">
+                    <button class="btn btn-sm btn-outline-danger">拒绝</button></form>
+                </td></tr>
+            {% endfor %}
+            </tbody>
+          </table></div>
+          <div class="card-footer text-secondary small">通过时该角色已确认占比合计必须等于 1；通过后自动重算已到账阶段的分配。</div>
+        </div>
+        {% endif %}
+
+        <div class="card mb-3">
+          <div class="card-header"><h3 class="card-title">项目分工</h3><div class="card-subtitle ms-2">已确认</div></div>
+          <table class="table table-vcenter card-table">
+            <thead><tr><th>角色</th><th>贡献人</th><th class="num">角色内占比</th><th class="num">实际占比</th></tr></thead>
+            <tbody>
+            {% for r in assignment_rows %}<tr><td>{{ r.assignment.role.name }}</td><td>{{ r.assignment.partner }}</td><td class="num text-secondary">{{ r.assignment.percent|pct }}</td><td class="num">{{ r.ratio|pct }}</td></tr>
+            {% empty %}<tr><td colspan="4" class="empty">未分工</td></tr>{% endfor %}
+            </tbody>
+          </table>
+        </div>
+
+        <div class="card mb-3">
+          <div class="card-header"><h3 class="card-title">贡献比例算法</h3></div>
+          <div class="card-body text-secondary small">
+            <p class="mb-2"><b class="text-dark">实际占比</b> = 该贡献人按分配规则分到的金额 ÷ 项目分配基数（{{ project.base_amount|money }}），按<b class="text-dark">合同额全部回款</b>的预期口径计算、不扣人员工资，因此不随到账进度变化。</p>
+            <ul class="mb-2 ps-3">
+              <li>角色金额：优先贡献额度外的基数按角色比例分配；额度内的基数按角色比例<b class="text-dark">归一化</b>分给各角色。</li>
+              <li>同一角色内按<b class="text-dark">角色内占比</b>拆分角色金额；合计不足 1 时由已确认成员分满（与回款分配引擎一致）。</li>
+              <li>通过加入申请时，该角色已确认占比合计必须等于 1。</li>
+              {% if project.billing_mode == 'usage' %}<li>随量计量项目没有合同额、不存在“全部回款”的预期，各列实际占比为 0。</li>{% endif %}
+            </ul>
+            <p class="mb-0">本页签只展示分工与贡献比例；收益中的分红部分见“收益分配”页签的各人收益。</p>
+          </div>
+        </div>
+
+        {% if salaries %}
+        <div class="card">
+          <div class="card-header"><h3 class="card-title">项目人员工资</h3></div>
+          <table class="table table-vcenter card-table">
+            <thead><tr><th>日期</th><th class="num">金额</th><th>说明</th></tr></thead>
+            <tbody>{% for s in salaries %}<tr><td>{{ s.date|date:"Y-m-d" }}</td><td class="num">{{ s.amount|money }}</td><td>{{ s.note }}</td></tr>{% endfor %}</tbody>
+          </table>
+          <div class="card-footer text-secondary small">含人员工资的角色先扣除项目登记的人员工资，余额再分给贡献人。</div>
+        </div>
+        {% endif %}
+      </div>
+
+      {# TAB3：回款进展（回款记录 + 项目进展） #}
+      <div class="tab-pane fade" id="pd-progress-{{ u }}" role="tabpanel">
+        <div class="card mb-3">
+          <div class="card-header"><h3 class="card-title">回款记录</h3>
+            <div class="card-subtitle ms-2">共 {{ payments|length }} 笔 · 累计到账 {{ received|money }}</div></div>
+          <div class="table-responsive">
+          <table class="table table-vcenter card-table">
+            <thead><tr><th>到账日期</th><th>阶段</th>{% if p.billing_mode == 'usage' %}<th>期间</th><th>来源</th>{% endif %}<th class="num">到账金额</th></tr></thead>
+            <tbody>
+            {% for s in payments %}
+            <tr>
+              <td class="text-nowrap">{{ s.received_date|date:"Y-m-d" }}</td>
+              <td class="text-nowrap">第{{ s.seq }}期{% if s.name %} {{ s.name }}{% endif %}</td>
+              {% if p.billing_mode == 'usage' %}
+              <td class="text-nowrap">{{ s.period_key|default:"-" }}</td>
+              <td>{% if s.source == 'pull' %}<span class="badge bg-azure-lt">接口拉取</span>{% else %}<span class="badge bg-secondary-lt">手工</span>{% endif %}</td>
+              {% endif %}
+              <td class="num"><span class="amt-pos">+{{ s.received_amount|amount }}</span></td>
+            </tr>
+            {% empty %}<tr><td colspan="{% if p.billing_mode == 'usage' %}5{% else %}3{% endif %}" class="empty">暂无回款记录</td></tr>{% endfor %}
+            </tbody>
+          </table>
+          </div>
+        </div>
+        <div class="card">
+          <div class="card-header"><h3 class="card-title">项目进展</h3></div>
+          <div class="card-body">
+            {% if can_manage %}
+            <form method="post" action="{% url 'project_progress' p.pk %}" class="d-flex flex-wrap gap-2 align-items-center mb-3">{% csrf_token %}
+              <input type="hidden" name="next" value="{{ request.get_full_path }}">
+              <input type="date" name="date" class="form-control" style="width:auto" value="{% now 'Y-m-d' %}">
+              <input name="content" class="form-control" style="min-width:280px" placeholder="进展内容" required>
+              <label class="form-check mb-0"><input type="checkbox" class="form-check-input" name="milestone"><span class="form-check-label">里程碑</span></label>
+              <button class="btn btn-primary">登记进展</button>
+            </form>
+            {% endif %}
+            <ul class="list-unstyled mb-0">
+              {% for g in progress %}
+              <li class="d-flex gap-2 py-2 border-bottom"><span class="text-secondary" style="min-width:96px">{{ g.date|date:"Y-m-d" }}</span>
+                <span>{% if g.milestone %}<span class="badge bg-yellow-lt me-1">里程碑</span>{% endif %}{{ g.content }}</span>
+                <span class="text-secondary ms-auto small">{{ g.author.get_username|default:"" }}</span></li>
+              {% empty %}<li class="text-secondary">暂无进展记录</li>{% endfor %}
+            </ul>
+          </div>
+        </div>
+
+        {% if p.billing_mode == 'usage' %}
+        <div class="card mt-3">
+          <div class="card-header"><h3 class="card-title">周边系统同步</h3>
+            <div class="card-subtitle ms-2">应收款由本系统拉取；回款金额仍在“回款”面板手工登记</div></div>
+          <div class="card-body">
+            {% if sync_logs %}
+            <div class="table-responsive"><table class="table table-sm card-table mb-0">
+              <thead><tr><th>时间</th><th>期间</th><th>结果</th><th class="num">HTTP</th><th class="num">耗时</th><th>说明</th></tr></thead>
+              <tbody>
+              {% for g in sync_logs %}
+              <tr><td class="text-nowrap">{{ g.created_at|date:"Y-m-d H:i" }}</td><td>{{ g.period_key|default:"-" }}</td>
+                <td>{% if g.result == 'ok' %}<span class="badge bg-green-lt">成功</span>{% elif g.result == 'skipped' %}<span class="badge bg-secondary-lt">跳过</span>{% else %}<span class="badge bg-red-lt">失败</span>{% endif %}</td>
+                <td class="num">{{ g.http_status|default_if_none:"-" }}</td><td class="num">{{ g.elapsed_ms|default_if_none:"-" }} ms</td>
+                <td class="text-secondary small">{{ g.message }}</td></tr>
+              {% endfor %}
+              </tbody>
+            </table></div>
+            {% else %}
+            <div class="text-secondary small">暂无同步记录。</div>
+            {% endif %}
+          </div>
+        </div>
+        {% endif %}
+      </div>
+
+      {# TAB4：收益分配（优先额度 + 各人收益） #}
+      <div class="tab-pane fade" id="pd-income-{{ u }}" role="tabpanel">
+        {% if priority_cap %}
+        <div class="alert alert-info mb-3">
+          优先贡献分配额度 <b>{{ priority_cap|money }}</b>（按项目累计回款）：已用 <b>{{ priority_used|money }}</b>，剩余 <b>{{ priority_left|money }}</b>。
+          额度内回款全部归贡献收益，不扣人员工资；超出额度的部分回归贡献收益与分红收益的比例机制。
+          {% if pending_claim_total %}其中 <b>{{ pending_claim_total|money }}</b> 因角色尚未认领而暂挂，认领确认后自动补记。{% endif %}
+        </div>
+        {% endif %}
+
+        <div class="card">
+          <div class="card-header"><h3 class="card-title">各人收益</h3></div>
+          <div class="table-responsive">
+          <table class="table table-vcenter card-table">
+            <thead><tr><th>姓名</th><th class="num">贡献收益</th><th class="num">分红收益（参考）</th><th class="num">合计</th><th class="num">合同预期贡献</th><th class="num">合同预期分红（参考）</th></tr></thead>
+            <tbody>
+            {% for r in report.partners %}{% if r.total or r.expected_contribution or r.expected_dividend %}
+            <tr><td>{{ r.partner }}</td><td class="num">{{ r.contribution|money }}</td><td class="num">{{ r.dividend_est|money }}</td><td class="num"><b>{{ r.total|money }}</b></td>
+                <td class="num text-secondary">{{ r.expected_contribution|money }}</td><td class="num text-secondary">{{ r.expected_dividend|money }}</td></tr>
+            {% endif %}{% endfor %}
+            </tbody>
+          </table>
+          </div>
+          <div class="card-footer text-secondary small">分红收益（参考）= 本项目股东池 × 持股份额，未扣固定费用；实际分红以季度结算为准。股东池含尚未认领角色的金额。合同预期按合同额全部回款计算，不扣人员工资。</div>
+        </div>
+      </div>
+
+      {# TAB5：分配规则（当前项目分配规则完整说明 + 每名成员的具体比例与计算口径） #}
+      <div class="tab-pane fade" id="pd-rule-{{ u }}" role="tabpanel">
+        <div class="card mb-3">
+          <div class="card-header"><h3 class="card-title">分配规则：{{ p.rule.name }}</h3>
+            <div class="card-subtitle ms-2">{{ p.code }} {{ p.name }} · {% if p.billing_mode == 'usage' %}随量·{{ p.get_usage_cycle_display }}{% else %}固定合同{% endif %}</div></div>
+          <div class="card-body">
+            <div class="row gy-3">
+              <div class="col-sm-6 col-lg-3">
+                <div class="subheader">分配基数</div>
+                {% if p.billing_mode == 'usage' %}
+                <div>每期到账金额 × 100%</div>
+                <div class="text-secondary small">随量项目没有合同额，到账金额即分配基数（系数 {{ base_factor|pct }}）</div>
+                {% else %}
+                <div>{{ p.base_amount|money }}</div>
+                <div class="text-secondary small">分配基数 = 合同额 {{ p.contract_amount|money }}{% if p.rule.deduct_intermediary %} − 居间费 {{ p.intermediary_fee|money }}{% endif %}；到账折算系数 {{ base_factor|pct }}</div>
+                {% endif %}
+              </div>
+              <div class="col-sm-6 col-lg-3">
+                <div class="subheader">全体股东比例</div>
+                <div>{{ p.rule.shareholder_ratio|pct }}</div>
+                <div class="text-secondary small">超出优先额度的分配基数 × 股东比例 → 股东池，季度扣固定费用后按持股份额分红</div>
+              </div>
+              <div class="col-sm-6 col-lg-3">
+                <div class="subheader">优先贡献分配额度</div>
+                {% if priority_cap %}
+                <div>{{ priority_cap|money }}</div>
+                <div class="text-secondary small">已用 {{ priority_used|money }}，剩余 {{ priority_left|money }}；额度内回款全部归贡献收益、不扣人员工资</div>
+                {% else %}
+                <div class="text-secondary">未启用（0）</div>
+                <div class="text-secondary small">全部到账金额按比例机制分配</div>
+                {% endif %}
+              </div>
+              <div class="col-sm-6 col-lg-3">
+                <div class="subheader">项目人员工资</div>
+                <div>{{ salary_total|money }}</div>
+                <div class="text-secondary small">“含人员工资”的角色先扣除累计人员工资，余额再分给贡献人</div>
+              </div>
+            </div>
+
+            <hr>
+
+            <div class="subheader mb-2">计算规则</div>
+            <ol class="small text-secondary mb-0 ps-3 d-flex flex-column gap-2">
+              <li><b class="text-dark">到账折算分配基数</b>：每期到账金额 × 折算系数（固定合同 = (合同额 − 居间费) ÷ 合同额 = {{ base_factor|pct }}，居间费按到账比例摊到各期；随量项目 = 100%）。</li>
+              {% if priority_cap %}
+              <li><b class="text-dark">优先贡献分配额度</b>：按项目累计回款先到先得，累计回款不超过 {{ priority_cap|money }} 的部分全部归贡献收益、不扣人员工资，按各角色比例<b class="text-dark">归一化</b>分给各角色；超出额度的部分按下述比例机制分配。</li>
+              <li><b class="text-dark">股东池</b>：超出优先额度的分配基数 × 全体股东比例 {{ p.rule.shareholder_ratio|pct }}；按季度汇总，扣除固定费用与留存后按合伙人持股份额分红。</li>
+              {% else %}
+              <li><b class="text-dark">股东池</b>：分配基数 × 全体股东比例 {{ p.rule.shareholder_ratio|pct }}；按季度汇总，扣除固定费用与留存后按合伙人持股份额分红。</li>
+              {% endif %}
+              <li><b class="text-dark">贡献角色金额</b>：分配基数 × 各角色比例（见下表）。勾选“含人员工资”的角色，先扣除截至到账日累计登记的项目人员工资（当前登记合计 {{ salary_total|money }}），余额再分给该角色贡献人。</li>
+              <li><b class="text-dark">角色内分给成员</b>：按成员在本角色内的“角色内占比”拆分；已确认成员占比合计不足 100% 时按占比<b class="text-dark">归一化</b>分满（生效权重 = 本成员角色内占比 ÷ 该角色已确认成员占比合计）。未认领/未确认角色的金额：优先额度外部分并入股东池，优先额度内部分暂挂待认领。</li>
+              <li><b class="text-dark">取整与冲正</b>：金额四舍五入到分，误差计入同一分配顺序的最后一人，保证合计不变；后续调整按差额追加或冲回，不修改历史流水。</li>
+            </ol>
+          </div>
+        </div>
+
+        <div class="card mb-3">
+          <div class="card-header"><h3 class="card-title">角色比例与成员</h3>
+            <div class="card-subtitle ms-2">规则 {{ p.rule.name }} 的贡献人角色配置及各角色已确认成员</div></div>
+          <div class="table-responsive">
+          <table class="table table-vcenter card-table">
+            <thead><tr><th>贡献人角色</th><th class="num">角色比例</th><th>含人员工资</th><th>已确认成员（角色内占比）</th><th class="num">占比合计</th><th>未分配说明</th></tr></thead>
+            <tbody>
+            {% for rr in rule_roles %}
+            <tr>
+              <td><b>{{ rr.role.name }}</b></td>
+              <td class="num">{{ rr.role.ratio|pct }}</td>
+              <td>{% if rr.role.includes_salary %}<span class="badge bg-orange-lt">是</span>{% else %}<span class="badge bg-secondary-lt">否</span>{% endif %}</td>
+              <td>{% for m in rr.members %}{{ m.assignment.partner }} <span class="text-secondary">{{ m.assignment.percent|pct }}</span>{% if not forloop.last %}、{% endif %}{% empty %}<span class="text-secondary">暂无已确认成员</span>{% endfor %}</td>
+              <td class="num">{{ rr.used|pct }}</td>
+              <td class="text-secondary small">
+                {% if not rr.members %}角色未分配：额度外并入股东池，额度内暂挂待认领
+                {% elif rr.unassigned > 0 %}已确认合计不足 100%，按占比归一化分满
+                {% else %}按角色内占比分配{% endif %}
+                {% if rr.pending_count %}；另有 {{ rr.pending_count }} 条申请待审批{% endif %}
+              </td>
+            </tr>
+            {% empty %}<tr><td colspan="6" class="empty">该规则还没有配置贡献角色</td></tr>{% endfor %}
+            </tbody>
+          </table>
+          </div>
+        </div>
+
+        <div class="card">
+          <div class="card-header"><h3 class="card-title">成员分配比例与合同预期</h3>
+            <div class="card-subtitle ms-2">{% if p.billing_mode == 'usage' %}随量项目按每期到账金额即时分配{% else %}按合同额全部回款的预期口径，不扣人员工资{% endif %}</div></div>
+          <div class="table-responsive">
+          <table class="table table-vcenter card-table">
+            <thead><tr><th>成员</th><th>角色</th><th class="num">角色内占比</th><th class="num">生效权重</th><th class="num">角色比例</th>{% if p.billing_mode != 'usage' %}<th class="num">占分配基数比例</th><th class="num">合同预期分得</th>{% endif %}</tr></thead>
+            <tbody>
+            {% for m in rule_members %}
+            <tr>
+              <td><b>{{ m.partner }}</b></td>
+              <td>{{ m.role.name }}</td>
+              <td class="num">{{ m.percent|pct }}</td>
+              <td class="num">{{ m.weight|pct }}</td>
+              <td class="num">{{ m.role_ratio|pct }}</td>
+              {% if p.billing_mode != 'usage' %}
+              <td class="num">{{ m.ratio|pct }}</td>
+              <td class="num">{{ m.amount|money }}</td>
+              {% endif %}
+            </tr>
+            {% empty %}<tr><td colspan="{% if p.billing_mode != 'usage' %}7{% else %}5{% endif %}" class="empty">暂无已确认分工成员</td></tr>{% endfor %}
+            </tbody>
+          </table>
+          </div>
+          <div class="card-footer text-secondary small">
+            {% if p.billing_mode == 'usage' %}
+            随量项目无合同额：成员每期分得 = 当期到账金额 × 角色比例 × 生效权重；含人员工资的角色先扣累计工资再分，优先额度内不扣工资。
+            {% else %}
+            生效权重 = 角色内占比 ÷ 该角色已确认成员占比合计；无优先额度时占分配基数比例 = 角色比例 × 生效权重。有优先贡献分配额度时，额度内按角色比例归一化、额度外按角色比例直乘，上表按合同额全部回款并含优先额度的预期口径计算；实际到账分配时“含人员工资”角色先扣累计工资，金额以实际到账为准。
+            {% endif %}
+          </div>
+        </div>
+      </div>
+    </div>
   </div>
 </div>
 {% endwith %}

@@ -23,23 +23,176 @@ body { font-feature-settings: "tnum"; color: var(--ink); }
 .badge { font-weight: 500; }
 .zero { color: #c3cad5; }
 
-/* 侧边栏 */
-.navbar-vertical { background: var(--brand-navy); }
-.navbar-vertical .navbar-brand { padding: 1rem 0; }
-.brand-text { line-height: 1.15; text-align: left; }
-.brand-text b { display: block; font-size: 1rem; color: #fff; letter-spacing: .5px; }
-.brand-text small { display: block; font-size: .65rem; color: rgba(255,255,255,.5); letter-spacing: 2px; font-weight: 500; }
-.nav-section { font-size: .7rem; text-transform: uppercase; letter-spacing: 1px; color: rgba(255,255,255,.4); padding: .75rem 1rem .2rem; }
-.navbar-vertical .nav-link { border-radius: 6px; margin: 1px .5rem; padding: .42rem .75rem; }
-@media (min-width: 992px) { .navbar-vertical .navbar-collapse { overflow-y: auto; } }
-.navbar-vertical .nav-link.active, .navbar-vertical .nav-item.active > .nav-link { background: rgba(255,255,255,.1); color: #fff !important; box-shadow: inset 3px 0 0 #4c8dff; }
-.navbar-vertical .nav-link:hover { background: rgba(255,255,255,.06); }
-.navbar-vertical .nav-link .icon { margin-right: .6rem; opacity: .85; }
-.sidebar-user { border-top: 1px solid rgba(255,255,255,.08); padding: .75rem 1rem; color: rgba(255,255,255,.7); font-size: .85rem; }
+/* 侧边栏：商业软件风格的双级导航（深色渐变底 + 图标徽章 + 引导线 + 动效） */
+.page { --tblr-sidebar-width: 14rem; }
+.navbar-vertical {
+  background:
+    radial-gradient(620px 300px at 18% -8%, rgba(76,141,255,.16), transparent 65%),
+    linear-gradient(180deg, #0d1b33 0%, #0f2140 55%, #122a4e 100%);
+  border-right: 1px solid rgba(255,255,255,.06);
+}
+/* 品牌文字（置于顶栏左侧深色品牌区，白字） */
+.brand-text { line-height: 1.18; text-align: left; }
+.brand-text b { display: block; font-size: .95rem; color: #fff; letter-spacing: .4px; font-weight: 600; white-space: nowrap; }
+.brand-text small { display: block; font-size: .6rem; color: rgba(255,255,255,.5); letter-spacing: 2.2px; font-weight: 500; white-space: nowrap; }
 
-/* 页头 */
-.page-header { margin-bottom: .5rem; }
+/* 导航体：菜单可滚动，底部用户块吸底 */
+.navbar-vertical .navbar-collapse { display: flex; flex-direction: column; min-height: 0; }
+@media (min-width: 992px) {
+  .navbar-vertical .navbar-collapse { overflow: hidden; }
+  .navbar-vertical .side-nav { flex: 1 1 auto; min-height: 0; overflow-y: auto; scrollbar-width: thin; scrollbar-color: rgba(255,255,255,.18) transparent; }
+  .navbar-vertical .side-nav::-webkit-scrollbar { width: 6px; }
+  .navbar-vertical .side-nav::-webkit-scrollbar-thumb { background: rgba(255,255,255,.16); border-radius: 3px; }
+}
+.navbar-vertical .side-nav { display: block; min-height: 0; padding-bottom: .75rem; }
+
+/* 一级分组：组间细分隔线 + 间距，避免多个分组粘成一片 */
+.side-group { position: relative; }
+.side-group + .side-group { margin-top: 8px; }
+.side-group + .side-group::before {
+  content: ""; position: absolute; top: -4px; left: 1.5rem; right: 1.5rem;
+  height: 1px; background: rgba(255,255,255,.07);
+}
+
+/* 一级组头 */
+.side-head {
+  display: flex; align-items: center; gap: .65rem; width: auto;
+  color: rgba(255,255,255,.68); text-decoration: none; cursor: pointer;
+  font-size: .875rem; font-weight: 600; letter-spacing: .02em;
+  padding: .5rem .8rem; margin: 2px .75rem; border-radius: 8px;
+  transition: background .15s ease, color .15s ease;
+}
+.side-head:hover { color: #fff; background: rgba(255,255,255,.06); }
+.side-head:focus-visible { outline: 2px solid rgba(76,141,255,.6); outline-offset: -2px; }
+.side-ico {
+  flex: none; width: 1.75rem; height: 1.75rem; border-radius: 8px;
+  display: inline-flex; align-items: center; justify-content: center;
+  background: rgba(255,255,255,.08); color: rgba(255,255,255,.85);
+  transition: background .15s ease, color .15s ease;
+}
+.side-caret { margin-left: auto; display: inline-flex; opacity: .55; transition: transform .2s ease; }
+.side-head[aria-expanded="true"] .side-caret { transform: rotate(90deg); }
+/* 当前所在分组：组头点亮（单一主指示：徽章变主题蓝 + 轻蓝底） */
+.side-group.active > .side-head,
+.side-group.active > .side-head-plain { color: #fff; background: rgba(76,141,255,.12); }
+.side-group.active > .side-head .side-ico,
+.side-group.active > .side-head-plain .side-ico { background: var(--tblr-primary); color: #fff; }
+/* 单子项分组（我的）：组头不可折叠，仅作分组标识 */
+.side-head-plain {
+  display: flex; align-items: center; gap: .65rem;
+  color: rgba(255,255,255,.68); font-size: .875rem; font-weight: 600; letter-spacing: .02em;
+  padding: .5rem .8rem; margin: 2px .75rem; border-radius: 8px;
+  transition: background .15s ease, color .15s ease;
+}
+
+/* 二级条目：引导线 + 悬停/选中态（选中只保留浅蓝底 + 左侧蓝条） */
+.side-body { position: relative; padding: 1px 0 4px; }
+.side-body::before {
+  content: ""; position: absolute; left: 1.85rem; top: 0; bottom: 6px;
+  width: 1px; background: rgba(255,255,255,.12);
+}
+.side-link {
+  position: relative; display: flex; align-items: center; gap: .55rem;
+  color: rgba(255,255,255,.62); text-decoration: none;
+  font-size: .845rem; line-height: 1.35;
+  padding: .4rem .75rem .4rem 2.45rem; margin: 1px .6rem 1px 1.1rem;
+  border-radius: 6px; transition: background .15s ease, color .15s ease;
+}
+.side-link .icon { flex: none; opacity: .7; transition: opacity .15s ease; }
+.side-link:hover { color: #fff; background: rgba(255,255,255,.06); }
+.side-link:hover .icon { opacity: 1; }
+.side-link:focus-visible { outline: 2px solid rgba(76,141,255,.6); outline-offset: -2px; }
+.side-link.active {
+  color: #fff; font-weight: 600; background: rgba(76,141,255,.18);
+  box-shadow: inset 2px 0 0 #4c8dff;
+}
+.side-link.active .icon { opacity: 1; color: #8ab4ff; }
+
+/* 折叠高度过渡（Bootstrap collapse 动画微调） */
+.side-body.collapsing { transition: height .18s ease; }
+
+/* 顶栏右侧登录人信息：头像 + 姓名/角色 + 改密码 + 退出 */
+.topbar-user {
+  display: flex; align-items: center; gap: .55rem;
+  padding-left: .85rem; margin-left: .25rem;
+  border-left: 1px solid #e8edf5;
+}
+.topbar-avatar {
+  background: linear-gradient(135deg, #1f5bd6, #4c8dff);
+  color: #fff; font-weight: 600;
+  box-shadow: 0 0 0 2px #fff, 0 0 0 3px #e3ebf7;
+}
+.topbar-user-text { line-height: 1.15; }
+.topbar-user-name {
+  display: flex; align-items: center; gap: .35rem;
+  font-size: .82rem; font-weight: 600; color: #1b2537; white-space: nowrap;
+}
+.topbar-user-name .badge { font-weight: 600; font-size: .6rem; padding: .18em .42em; }
+.topbar-user-link {
+  display: inline-flex; align-items: center; gap: .2rem;
+  font-size: .68rem; color: #7e8ca1; text-decoration: none;
+  transition: color .15s ease;
+}
+.topbar-user-link:hover { color: var(--tblr-primary); }
+.topbar-logout {
+  color: #66758c; background: transparent; border-color: transparent; border-radius: 6px;
+  transition: background .15s ease, color .15s ease;
+}
+.topbar-logout:hover { color: #d63939; background: #fdecec; border-color: transparent; }
+/* 右上角用户名可点击展开下拉菜单（改密码 / 退出登录） */
+.topbar-user-toggle { text-decoration: none; cursor: pointer; }
+.topbar-user-toggle:hover .topbar-user-name { color: var(--tblr-primary); }
+.topbar-user-caret { display: inline-flex; color: #7e8ca1; }
+.dropdown-menu .dropdown-item svg { flex-shrink: 0; }
+
+/* 顶栏（上-左右结构）：横贯全宽吸顶；左侧深色品牌区与侧栏无缝相接，右侧标题/操作/登录人与内容对齐。
+   --topbar-h 由 base.html 脚本按实际高度写入，侧栏固定定位在其下方 */
+:root { --topbar-h: 3.75rem; }
+.top-header {
+  position: sticky; top: 0; z-index: 1031;
+  display: flex; flex-direction: row; align-items: stretch; flex-wrap: nowrap;
+  min-height: var(--topbar-h);
+  background: #fff;
+  margin-bottom: 0;
+}
+.topbar-brand {
+  flex: none; display: flex; align-items: center; gap: .65rem;
+  width: var(--tblr-sidebar-width);
+  padding: 0 1rem 0 1.5rem;
+  background: #0d1b33;
+  border-right: 1px solid rgba(255,255,255,.06);
+}
+.topbar-brand svg, .topbar-brand img { flex: none; }
+.topbar-main {
+  flex: 1; min-width: 0; display: flex; align-items: center;
+  background: #fff;
+  border-bottom: 1px solid #e6ebf3;
+  box-shadow: 0 1px 3px rgba(13, 27, 51, .05);
+}
+.top-header .container-xl { padding-top: .45rem; padding-bottom: .45rem; }
+.top-header .page-pretitle {
+  font-size: .7rem; letter-spacing: .12em; font-weight: 500;
+  color: #8b98ab; line-height: 1.25;
+}
+.top-header .page-title {
+  font-size: 1.15rem; font-weight: 700; letter-spacing: .01em;
+  color: #16233d; line-height: 1.25; margin-bottom: 0;
+}
 .page-pretitle { color: var(--tblr-secondary); }
+
+/* 页头下方主区：窄屏纵向堆叠，≥lg 左固定侧栏 + 右侧内容（侧栏在顶栏之下抽满视口余高，不依赖高度计算） */
+.page-main { display: block; flex: 1; }
+.page-main > .page-wrapper { min-width: 0; }
+@media (min-width: 992px) {
+  .page-main { padding-inline-start: var(--tblr-sidebar-width); }
+  .page-main > .navbar-vertical.navbar-expand-lg {
+    position: fixed; top: var(--topbar-h); bottom: 0; inset-inline-start: 0; height: auto;
+    width: var(--tblr-sidebar-width);
+    z-index: 1030;
+  }
+  /* 压过 Tabler 的 .navbar-expand-lg.navbar-vertical~.page-wrapper 缩进（三类的特异度） */
+  .page .page-main > .page-wrapper { margin-inline-start: 0; }
+}
 
 /* 金额 */
 .num, td.num, th.num { text-align: right !important; font-variant-numeric: tabular-nums; white-space: nowrap; }
@@ -83,22 +236,6 @@ body { font-feature-settings: "tnum"; color: var(--ink); }
 /* 弹窗：Tabler 把 .modal-dialog 设为 pointer-events:none，只在 .modal-content 上恢复；
    本项目的弹窗用 .card 当内容容器，这里补一条恢复，否则弹窗里的按钮和输入框点不动 */
 .modal-dialog > .card { pointer-events: auto; }
-
-/* 月度结算：板块与表格各用一种底色，靠底色分出「板块 → 板块里的表格」两层，
-   不再靠一串灰带（表尾灰带 + 脚注灰带）去堆层次。
-   板块只保留板块头，没有板块尾行：说明文字和「保存」按钮都收进板块头 */
-.ms-page .section-card { background: #eaf0f7; }
-.ms-page .section-card .card-header { background: transparent; border-bottom-color: #d9e1ec; }
-.ms-page .table-frame {
-  /* 上边距不能省：表格贴着板块头的分隔线时，板块底色露不出来，两层又粘在一起 */
-  margin: 1rem;
-  background: #fff;
-  border: 1px solid #dfe5ee;
-  border-radius: 6px;
-  overflow: auto;
-}
-.ms-page .table-frame thead th { background: #f1f4f9; }
-.ms-page .table tfoot td { background: #fff; font-weight: 600; border-top: 2px solid #d5dce7; }
 
 /* 页签（个人主页） */
 .nav-tabs-clean { border-bottom: 1px solid var(--tblr-border-color); flex-wrap: nowrap; overflow-x: auto; overflow-y: hidden; scrollbar-width: none; }
@@ -188,8 +325,10 @@ body { font-feature-settings: "tnum"; color: var(--ink); }
   .figure { border-right: 0; border-bottom: 1px solid #e3e8ef; }
 }
 @media print {
-  .navbar-vertical, .page-header .btn-list, .nav-tabs-clean, .footer, .alert, [data-print-hide] { display: none !important; }
+  .navbar-vertical, .topbar-brand, .page-header .btn-list, .nav-tabs-clean, .footer, .alert, [data-print-hide] { display: none !important; }
   .page-wrapper { margin: 0 !important; }
+  .page-main { padding-inline-start: 0 !important; }
+  .top-header { position: static; box-shadow: none; }
   .tab-pane:not(.active) { display: none !important; }
   .report-paper { border: 0; padding: 0; }
   body { background: #fff; }
@@ -200,9 +339,22 @@ body { font-feature-settings: "tnum"; color: var(--ink); }
 
 @media (max-width: 991.98px) {
   .page-header .btn-list { margin-top: .5rem; }
+  .top-header .btn-list { margin-top: 0; }
+  .topbar-brand { width: 100%; border-right: 0; padding: .55rem 1rem; }
+  .topbar-main .container-xl { padding-inline: 1rem; }
+  .top-header { flex-direction: column; flex-wrap: nowrap; padding: 0; }
+  .top-header .page-title { font-size: 1.05rem; }
+  /* 窄屏折叠菜单：整宽纵向铺开，别被 Tabler 居中 */
+  .navbar-vertical .navbar-collapse { align-items: stretch; width: 100%; }
+  .navbar-vertical .side-nav { width: 100%; padding-top: .35rem; }
+}
+@media (max-width: 575.98px) {
+  .brand-text small { display: none; }
+  .topbar-user { border-left: 0; padding-left: .25rem; margin-left: 0; }
+  .topbar-user-text { display: none; }
 }
 @media (min-width: 992px) {
-  .navbar-vertical .navbar-brand { justify-content: flex-start !important; width: 100%; padding-left: .5rem; }
+  .navbar-vertical .side-nav { padding-top: .85rem; }
 }
 @media (max-width: 575.98px) {
   .kpi .h1 { font-size: 1.15rem; }
@@ -217,3 +369,59 @@ body { font-feature-settings: "tnum"; color: var(--ink); }
 
 /* 所有表头文字一律居中（覆盖数字列右对齐与报表表头左对齐） */
 .table th, .table th.num, .report-table-plain th { text-align: center !important; }
+
+/* 弹窗宽度收敛：modal-xl 弹窗（项目详情、面板弹窗）宽度不超过视口，内容纵向滚动，不横向溢出屏幕 */
+.modal-dialog.modal-xl {
+  width: min(1140px, calc(100vw - 1rem));
+  max-width: calc(100vw - 1rem);
+}
+/* 详情弹窗内的页签：卡片内嵌套 tab 时去掉卡片头默认下边距 */
+.card-header-tabs { margin-bottom: -.65rem; }
+
+/* 带页签的详情弹窗：内容铺满对话框，切换页签时弹窗整体尺寸保持不变，内容在弹窗体内滚动 */
+.modal-dialog-scrollable:has(.card-header-tabs) > .card,
+.modal-dialog-scrollable:has(.card-header-tabs) > .modal-content {
+  display: flex; flex-direction: column;
+  width: 100%; height: 100%; min-height: 0;
+}
+.modal-dialog-scrollable:has(.card-header-tabs) > .card > .modal-body {
+  flex: 1 1 auto; min-height: 0; overflow-y: auto;
+}
+/* 面板弹窗（#panelModalContent > 面板卡片）同样铺满并让卡片体滚动 */
+.modal-dialog-scrollable:has(.card-header-tabs) > .modal-content > .card {
+  display: flex; flex-direction: column;
+  flex: 1 1 auto; min-height: 0;
+}
+.modal-dialog-scrollable:has(.card-header-tabs) > .modal-content > .card > .card-body {
+  flex: 1 1 auto; min-height: 0; overflow-y: auto;
+}
+
+/* KPI 磁贴：说明行单行截断，保证同一行磁贴高度一致 */
+.kpi .card-body .text-secondary.small { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+
+/* 报表工具栏分段胶囊按钮：选中项蓝底白字，未选中项白底蓝字 */
+.report-toolbar .btn-group .btn-primary {
+  background: #fff; color: var(--tblr-primary); border-color: #c9d8f5;
+}
+.report-toolbar .btn-group .btn-primary:hover {
+  background: #eef4ff; color: var(--tblr-primary); border-color: #b3c9f2;
+}
+.report-toolbar .btn-group .btn-primary.active {
+  background: var(--tblr-primary); color: #fff; border-color: var(--tblr-primary);
+  box-shadow: none;
+}
+
+/* 人员账目表页签：醒目的分段按钮（激活实心蓝、未激活浅蓝底） */
+.account-tabs { flex-wrap: wrap; }
+.account-tab {
+  display: inline-flex; align-items: center; gap: .4rem;
+  padding: .5rem 1.25rem; border-radius: .55rem;
+  font-size: .95rem; font-weight: 600; text-decoration: none;
+  color: #2b6be6; background: #eaf2ff; border: 1px solid #cfe0fb;
+  transition: background .15s ease, border-color .15s ease, color .15s ease;
+}
+.account-tab:hover { background: #dbe9ff; border-color: #9dbff7; color: #1f5bd6; }
+.account-tab.active {
+  background: var(--tblr-primary); border-color: var(--tblr-primary); color: #fff;
+  box-shadow: 0 4px 12px rgba(47, 111, 237, .28);
+}

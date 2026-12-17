@@ -22,7 +22,7 @@ from . import mailer
 from . import models as m
 from . import services as svc
 from .access import can_edit
-from .views import _int, _parse_date, _require_edit
+from .views import EditPageGuard, ReadOnlyPageMixin, _int, _parse_date, _require_edit
 
 K = m.AccountEntry.Kind
 
@@ -49,28 +49,47 @@ def _locked(date, request) -> bool:
 # ---------------------------------------------------------------- 季度结算
 
 
-class SettlementPage(LoginRequiredMixin, View):
-    """季度结算：预览、确认结算、冲正都在本页完成。"""
+class SettlementPage(LoginRequiredMixin, EditPageGuard, View):
+    """股东分红（管理页）：列示指定季度可分配金额，GP 录入公司保留金额并确认分红。"""
+
+    title = "股东分红"
+    readonly = False
+
+    def _retained(self, request):
+        raw = (request.GET.get("retained") or request.POST.get("retained") or "").strip()
+        if not raw:
+            return None, ""
+        try:
+            return Decimal(raw), raw
+        except InvalidOperation:
+            return None, raw
 
     def get(self, request):
         y0, q0 = _last_quarter(dt.date.today())
-        year, quarter = _int(request.GET.get("year"), y0), _int(request.GET.get("quarter"), q0)
+        year = _int(request.GET.get("year"), y0)
+        quarter = _int(request.GET.get("quarter"), q0)
+        year_ok = 2000 <= year <= 2100 and 1 <= quarter <= 4
+        retained, retained_value = self._retained(request)
         preview = None
-        if request.GET.get("preview") and 2000 <= year <= 2100 and 1 <= quarter <= 4:
-            # 预览不写库：社保公积金费用在 preview_quarter 里按当前在册人员现算，
-            # 确认结算时才正式生成。GET 请求不做事写操作，也避免被诱导访问时改动数据。
-            preview = svc.preview_quarter(year, quarter)
-        year_ok = 2000 <= year <= 2100
-        settlements = m.DividendSettlement.objects.order_by("-year", "-quarter", "-id")
+        settled = False
+        if year_ok:
+            preview = svc.preview_quarter(year, quarter, retained=retained)
+            settled = m.DividendSettlement.objects.filter(year=year, quarter=quarter, reversed=False).exists()
+        else:
+            year, quarter = y0, q0
         return render(request, "core/settlements.html", {
-            "title": "季度分红", "year": year if year_ok else y0, "quarter": quarter, "preview": preview,
-            "settlements": settlements,
-            "settled": m.DividendSettlement.objects.filter(year=year, quarter=quarter, reversed=False).exists(),
+            "title": self.title, "readonly": self.readonly,
+            "year": year, "quarter": quarter, "preview": preview,
+            "retained_value": retained_value, "settled": settled,
+            "settlements": m.DividendSettlement.objects.order_by("-year", "-quarter", "-id"),
         })
 
     def post(self, request):
         _require_edit(request)
         action = request.POST.get("action") or ""
+        year = _int(request.POST.get("year"), 0)
+        quarter = _int(request.POST.get("quarter"), 0)
+        back = _back_to("settlements", year=year, quarter=quarter, preview=1)
         if action == "reverse":
             st = get_object_or_404(m.DividendSettlement, pk=request.POST.get("pk"))
             try:
@@ -79,25 +98,34 @@ class SettlementPage(LoginRequiredMixin, View):
                 messages.error(request, str(e))
             else:
                 messages.success(request, f"{st} 已冲正，可修改数据后重新结算")
-            return redirect("settlements")
-        year, quarter = _int(request.POST.get("year"), 0), _int(request.POST.get("quarter"), 0)
+            return redirect(back)
         if not (2000 <= year <= 2100 and 1 <= quarter <= 4):
             messages.error(request, "年份或季度不正确")
             return redirect("settlements")
-        _, end = svc.quarter_range(year, quarter)
-        if end >= dt.date.today():
-            messages.error(request, f"{year}Q{quarter} 还没结束，不能结算")
-            return redirect(_back_to("settlements", year=year, quarter=quarter))
-        try:
-            with transaction.atomic():
-                for month in range(3 * quarter - 2, 3 * quarter + 1):
-                    svc.post_monthly_social(year, month)
-                st = svc.settle_quarter(year, quarter)
-        except ValueError as e:
-            messages.error(request, str(e))
-        else:
-            messages.success(request, f"{st} 已结算，分给合伙人 {st.distributed}")
-        return redirect(_back_to("settlements", year=year, quarter=quarter))
+        if action == "settle":
+            _, end = svc.quarter_range(year, quarter)
+            if end >= dt.date.today():
+                messages.error(request, f"{year}Q{quarter} 还没结束，不能结算")
+                return redirect(back)
+            retained, _ = self._retained(request)
+            try:
+                with transaction.atomic():
+                    for month in range(3 * quarter - 2, 3 * quarter + 1):
+                        svc.post_monthly_social(year, month)
+                    st = svc.settle_quarter(year, quarter, retained=retained)
+            except ValueError as e:
+                messages.error(request, str(e))
+            else:
+                messages.success(request, f"{st} 已结算：公司保留 {st.retained}，分给股东 {st.distributed}")
+            return redirect(back)
+        messages.error(request, "未知操作")
+        return redirect(back)
+
+
+class SettlementViewPage(ReadOnlyPageMixin, SettlementPage):
+    """股东分红查询：固定只读的结算记录与预览。"""
+
+    title = "股东分红查询"
 
 
 # ---------------------------------------------------------------- 人员账户
@@ -155,7 +183,7 @@ class AccountPage(LoginRequiredMixin, View):
             else:
                 out_total -= e.amount
         return render(request, "core/accounts_people.html", {
-            "title": "人员账户", "tab": tab, "kinds": kinds, "people": people, "selected": selected,
+            "title": "人员账目表", "tab": tab, "kinds": kinds, "people": people, "selected": selected,
             "opening": led["opening"], "closing": led["closing"], "in_total": in_total, "out_total": out_total,
             "detail": detail,
             "balance": svc.balance(selected) if selected else Decimal(0),
@@ -213,9 +241,13 @@ class AccountPage(LoginRequiredMixin, View):
 
 
 class MonthlySettlement(LoginRequiredMixin, View):
-    """月度结算：当期回款、当期费用、当期分配三块都在本页内联完成，对账邮件收进工具栏弹窗。"""
+    """月度结算：当月收支结果与贡献分配确认单。
 
-    kinds = [K.PAY_SALARY, K.PAY_EXIT, K.PAY_REIMBURSE, K.PAY_DIVIDEND]
+    本页只确认金额：列出当期回款、固定费用、可分配金额与各人员应得金额。
+    提取（工资/报销/分红等）不在本页，由各人在自己的主页自助办理（人员账户页可代录）；
+    股东分红在“季度分红”里处理。贡献收益在回款登记时已实时计入个人账户，
+    本页“确认”是对当月分配结果的确认归档。
+    """
 
     def period(self, request):
         today = dt.date.today()
@@ -225,79 +257,77 @@ class MonthlySettlement(LoginRequiredMixin, View):
         month = min(max(month, 1), 12)
         return year, month, dt.date(year, month, calendar.monthrange(year, month)[1])
 
-    def get(self, request, errors=None, expense_form=None, open_expense=False):
-        year, month, last = self.period(request)
+    def _summary(self, year, month, last):
+        """当月收支结果与各人应得金额（贡献分配），供页面展示与确认快照共用。"""
         start = dt.date(year, month, 1)
-        today = dt.date.today()
         zero = Decimal(0)
-        people = list(m.Partner.objects.filter(active=True).order_by("id"))
-        rows, done_totals = [], [zero] * len(self.kinds)
-        for p in people:
-            entries = list(p.entries.filter(date__range=(start, last)))
-            done = {k: -sum((e.amount for e in entries if e.kind == k), zero) for k in self.kinds}
-            for i, k in enumerate(self.kinds):
-                done_totals[i] += done[k]
-            rows.append({
-                "partner": p, "balance": svc.balance(p),
-                "income": svc.q2(sum((e.amount for e in entries if e.kind in svc.INCOME_KINDS), zero)),
-                "done": [done[k] for k in self.kinds],
-            })
-        # 当期回款：本月实际到账的阶段，按分配规则拆出归股东、归贡献人金额
-        receipts = []
+        receipts, due = [], {}
         for stage in (m.PaymentStage.objects.filter(received_date__range=(start, last))
                       .select_related("project__rule").order_by("received_date", "project__code", "seq")):
             bd = svc.stage_breakdown(stage)
+            contribution = svc.q2(sum((amt for rs in bd.roles for _, amt in rs.partners), zero))
             receipts.append({
                 "stage": stage, "received": stage.received_amount, "base": bd.base,
-                "pool": bd.shareholder_pool,
-                "contribution": svc.q2(sum((amt for rs in bd.roles for _, amt in rs.partners), zero)),
-                "pending": bd.pending_claim,
+                "pool": bd.shareholder_pool, "contribution": contribution, "pending": bd.pending_claim,
             })
+            for rs in bd.roles:
+                for partner, amt in rs.partners:
+                    due[partner] = due.get(partner, zero) + amt
         receipt_totals = {k: sum((r[k] for r in receipts), zero)
                           for k in ("received", "base", "pool", "contribution", "pending")}
         expenses = list(m.FixedExpense.objects.filter(date__range=(start, last)).order_by("date", "id"))
         expense_total = sum((e.amount for e in expenses), zero)
-        y, mth = mailer.previous_month(today)
-        return render(request, "core/monthly_settlement.html", {
-            "title": "月度结算", "year": year, "month": month, "date": last, "rows": rows,
-            "kinds": [k.label.replace("提取-", "") for k in self.kinds],
-            "kind_keys": [k.value for k in self.kinds],
-            "done_totals": done_totals,
-            "income_total": sum((r["income"] for r in rows), zero),
-            "balance_total": sum((r["balance"] for r in rows), zero),
+        due_rows = sorted(({"partner": p, "due": svc.q2(amt)} for p, amt in due.items()),
+                          key=lambda r: r["partner"].id)
+        return {
             "receipts": receipts, "receipt_totals": receipt_totals,
-            "has_pending": any(r["pending"] for r in receipts),
             "expenses": expenses, "expense_total": expense_total,
             "distributable": receipt_totals["received"] - expense_total,
-            # 当月费用超过当月回款时，把超出部分单独给出：页面要说明这部分由股东池/公司账户承担，
-            # 否则「当期可分配金额」出现负数会被误读成算错了
             "expense_over": max(zero, expense_total - receipt_totals["received"]),
-            "expense_form": expense_form or core_forms.FixedExpenseForm(
-                initial={"date": today if start <= today <= last else last}),
-            "open_expense": open_expense,
-            "errors": errors or [],
-            "social_done": any(e.auto for e in expenses),
-            "settled": svc.quarter_settled(start),
+            "due_rows": due_rows, "due_total": sum((r["due"] for r in due_rows), zero),
+            "has_pending": any(r["pending"] for r in receipts),
+        }
+
+    def get(self, request, errors=None):
+        year, month, last = self.period(request)
+        confirmed = m.MonthlyConfirm.objects.filter(year=year, month=month).first()
+        y, mth = mailer.previous_month(dt.date.today())
+        return render(request, "core/monthly_settlement.html", {
+            "title": "贡献结算", "year": year, "month": month, "confirmed": confirmed,
+            "settled": svc.quarter_settled(dt.date(year, month, 1)),
             "mail_year": _int(request.GET.get("mail_year"), y),
             "mail_month": min(max(_int(request.GET.get("mail_month"), mth), 1), 12),
             "smtp": mailer.smtp_config(), "cfg": m.SystemSetting.get(),
             "mail_people": m.Partner.objects.filter(active=True).order_by("id"),
             "logs": m.StatementLog.objects.select_related("partner")[:100],
+            "errors": errors or [],
+            **self._summary(year, month, last),
         })
 
     def post(self, request):
         if not can_edit(request.user):
-            return HttpResponseForbidden("只读用户不能录入")
+            return HttpResponseForbidden("只读用户不能操作")
         action = request.POST.get("action") or ""
         year, month, last = self.period(request)
-        start = dt.date(year, month, 1)
         back = _back_to("monthly_settlement", year=year, month=month)
-        if action == "social":
-            if svc.quarter_settled(start):
-                messages.error(request, f"{year}年{month}月所在季度已结算，不能再计提，需先冲正该季度")
+        if action == "confirm":
+            if m.MonthlyConfirm.objects.filter(year=year, month=month).exists():
+                messages.error(request, f"{year}年{month}月 已经确认过，如需调整请先取消确认")
                 return redirect(back)
-            svc.post_monthly_social(year, month)
-            messages.success(request, f"已预提 {year}年{month}月社保公积金")
+            s = self._summary(year, month, last)
+            rec = m.MonthlyConfirm.objects.create(
+                year=year, month=month, receipts=s["receipt_totals"]["received"],
+                expenses=s["expense_total"], distributable=s["distributable"],
+                contribution=s["due_total"], confirmed_by=request.user,
+            )
+            messages.success(request, f"{year}年{month}月 分配已确认：可分配 {rec.distributable}，"
+                                      f"各人应得合计 {rec.contribution}")
+            return redirect(back)
+        if action == "unconfirm":
+            rec = m.MonthlyConfirm.objects.filter(year=year, month=month).first()
+            if rec:
+                rec.delete()
+                messages.success(request, f"{year}年{month}月 确认已取消，可继续调整当月数据后重新确认")
             return redirect(back)
         if action == "statements":
             mail_year, mail_month = _int(request.POST.get("mail_year"), 0), _int(request.POST.get("mail_month"), 0)
@@ -317,43 +347,7 @@ class MonthlySettlement(LoginRequiredMixin, View):
             (messages.success if ok == len(logs) else messages.error)(
                 request, f"{mail_year}年{mail_month}月对账表：成功 {ok} 人，失败 {len(logs) - ok} 人")
             return redirect(mail_back)
-        if action == "expense":
-            # 固定费用录入：只收所选月份内的费用，避免录进别的月份、本页表格看不到
-            form = core_forms.FixedExpenseForm(request.POST)
-            if form.is_valid():
-                if not (start <= form.cleaned_data["date"] <= last):
-                    form.add_error("date", f"费用日期应在 {year}年{month}月 内")
-                else:
-                    obj = form.save()
-                    messages.success(request, f"已录入固定费用：{obj.get_category_display()} {obj.amount}")
-                    return redirect(back)
-            return self.get(request, expense_form=form, open_expense=True)
-        # 当期分配：录入本月实际发给每人的金额，保存后从个人账户扣减
-        date = _parse_date(request.POST.get("date")) or last
-        if _locked(date, request):
-            return redirect(back)
-        entries, errors = [], []
-        for p in m.Partner.objects.filter(active=True):
-            for k in self.kinds:
-                raw = (request.POST.get(f"{p.pk}-{k.value}") or "").strip()
-                if not raw:
-                    continue
-                try:
-                    amt = Decimal(raw)
-                except InvalidOperation:
-                    errors.append(f"{p} {k.label} 金额格式不对：{raw}")
-                    continue
-                if amt <= 0:
-                    errors.append(f"{p} {k.label} 金额应大于 0")
-                    continue
-                entries.append((p, k, amt))
-        if errors:
-            return self.get(request, errors=errors)
-        note = request.POST.get("note", "") or f"{year}-{month:02d} 实际支出"
-        with transaction.atomic():
-            for p, k, amt in entries:
-                svc.withdraw(p, date, k, amt, note)
-        messages.success(request, f"已录入 {len(entries)} 笔当期分配")
+        messages.error(request, "未知操作")
         return redirect(back)
 
 
@@ -378,13 +372,12 @@ class ProjectReport(LoginRequiredMixin, View):
             "base": sum((r["base_total"] for r in data["rows"]), Decimal(0)),
             "pool": sum((r["pool_total"] for r in data["rows"]), Decimal(0)),
         }
-        rules = sorted({r["project"].rule.name for r in data["rows"]})
         me = getattr(request.user, "partner", None)
         ids = [p.pk for p in data["people"]]
         me_index = str(ids.index(me.pk)) if me and me.pk in ids else "-1"
         return render(request, "core/report_projects.html",
-                      {"title": "项目收益报表", "by_stage": by_stage, "col_totals": col_totals,
-                       "totals": totals, "rules": rules, "me_index": me_index, **data})
+                      {"title": "项目分配表", "by_stage": by_stage, "col_totals": col_totals,
+                       "totals": totals, "me_index": me_index, **data})
 
 
 class PartnerReport(LoginRequiredMixin, View):
@@ -405,7 +398,7 @@ class PartnerReport(LoginRequiredMixin, View):
         grand = {k: sum((r[k] for r in data["rows"]), Decimal(0))
                  for k in ("contribution", "dividend_est", "total", "actual_dividend", "actual")}
         return render(request, "core/report_partners.html",
-                      {"title": "人员收益报表", "col_totals": col_totals, "grand": grand, **data})
+                      {"title": "人员收益表", "col_totals": col_totals, "grand": grand, **data})
 
 
 class LedgerExport(LoginRequiredMixin, View):

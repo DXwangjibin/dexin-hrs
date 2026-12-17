@@ -1,0 +1,167 @@
+{% extends "core/base.html" %}
+{% load ui %}
+{% block content %}
+{% if panel == 'payment' and object %}
+<div class="card mb-3" data-panel-modal><div class="card-status-top bg-primary"></div>
+  <div class="card-header"><h3 class="card-title">{% if editing %}编辑回款{% else %}登记回款{% endif %}：{{ object.code }} {{ object.name }}</h3>
+    <div class="card-actions"><a class="btn btn-sm" href="{{ request.path }}">关闭</a></div></div>
+  <div class="card-body">
+    {% if hint %}{% include "core/_hint.html" with text=hint %}{% endif %}
+    {% if fixed_stage %}
+    <div class="alert alert-info mb-3">{% if editing %}编辑回款：{% else %}按回款提示登记：{% endif %}<b>第{{ fixed_stage.seq }}期{% if fixed_stage.name %} {{ fixed_stage.name }}{% endif %}</b>
+      （计划 {{ fixed_stage.planned_amount|money }}，已到账 {{ fixed_stage.received_amount|money }}，计划日期 {{ fixed_stage.planned_date|date:"Y-m-d"|default:"-" }}）</div>
+    {% endif %}
+    <form method="post">{% csrf_token %}
+      <input type="hidden" name="action" value="payment"><input type="hidden" name="pk" value="{{ object.pk }}">
+      {% include "core/_fields.html" with form=payment_form %}
+      <div class="d-flex gap-2 border-top pt-3">
+        <button class="btn btn-primary">{% icon 'check' 18 %}保存回款</button>
+        <a class="btn" href="{{ request.path }}">取消</a>
+      </div>
+    </form>
+    <div class="table-responsive mt-3">
+      <table class="table table-sm card-table mb-0">
+        <thead><tr><th>阶段</th>{% if object.billing_mode == 'usage' %}<th>期间</th><th>来源</th>{% endif %}<th class="num text-end">计划金额</th><th class="num text-end">已到账</th><th class="text-nowrap">到账日期</th></tr></thead>
+        <tbody>
+        {% for s in object.stages.all %}
+        <tr><td class="text-nowrap">第 {{ s.seq }} 期{% if s.name %} {{ s.name }}{% endif %}</td>
+          {% if object.billing_mode == 'usage' %}
+          <td class="text-nowrap">{{ s.period_key|default:"-" }}</td>
+          <td class="text-nowrap">{% if s.source == 'pull' %}<span class="badge bg-azure-lt">接口拉取</span>{% else %}<span class="badge bg-secondary-lt">手工</span>{% endif %}</td>
+          {% endif %}
+          <td class="num text-end">{{ s.planned_amount|money }}</td>
+          <td class="num text-end">{{ s.received_amount|money }}</td>
+          <td class="text-nowrap">{{ s.received_date|date:"Y-m-d"|default:"-" }}</td></tr>
+        {% empty %}<tr><td colspan="{% if object.billing_mode == 'usage' %}6{% else %}4{% endif %}" class="empty">该项目还没有付款阶段，请先在“项目管理 → 编辑”面板添加</td></tr>{% endfor %}
+        </tbody>
+      </table>
+    </div>
+  </div>
+</div>
+{% endif %}
+
+{% if panel == 'payment_new' %}
+<div class="card mb-3" data-panel-modal><div class="card-status-top bg-primary"></div>
+  <div class="card-header"><h3 class="card-title">新增回款</h3>
+    <div class="card-actions"><a class="btn btn-sm" href="{{ request.path }}">关闭</a></div></div>
+  <div class="card-body">
+    {% if hint %}{% include "core/_hint.html" with text=hint %}{% endif %}
+    <form method="post" id="payment-new-form">{% csrf_token %}
+      <input type="hidden" name="action" value="payment_new">
+      {% include "core/_fields.html" with form=payment_new_form %}
+      <div class="d-flex gap-2 border-top pt-3">
+        <button class="btn btn-primary">{% icon 'check' 18 %}保存回款</button>
+        <a class="btn" href="{{ request.path }}">取消</a>
+      </div>
+    </form>
+  </div>
+</div>
+{{ payment_projects|json_script:"pay-projects" }}
+<script>
+(function () {
+  var raw = document.getElementById('pay-projects');
+  var form = document.getElementById('payment-new-form');
+  if (!raw || !form) return;
+  var data = JSON.parse(raw.textContent), byId = {};
+  data.forEach(function (p) { byId[p.id] = p; });
+  var proj = form.querySelector('[name="project"]');
+  var stage = form.querySelector('[name="stage"]');
+  var period = form.querySelector('[name="period_key"]');
+  var stageWrap = stage ? stage.closest('[class*="col-"]') : null;
+  var periodWrap = period ? period.closest('[class*="col-"]') : null;
+  function sync() {
+    var meta = byId[proj.value];
+    var usage = !!(meta && meta.mode === 'usage');
+    if (stageWrap) stageWrap.style.display = usage ? 'none' : '';
+    if (periodWrap) periodWrap.style.display = usage ? '' : 'none';
+    if (!usage && stage) {
+      var cur = stage.value;
+      stage.innerHTML = '';
+      var opt0 = document.createElement('option');
+      opt0.value = ''; opt0.textContent = '请选择付款阶段'; stage.appendChild(opt0);
+      (meta ? meta.stages : []).forEach(function (s) {
+        var o = document.createElement('option');
+        o.value = s.id; o.textContent = s.label; stage.appendChild(o);
+      });
+      stage.value = (meta && meta.stages.some(function (s) { return String(s.id) === cur; })) ? cur : '';
+    }
+  }
+  if (proj) { proj.addEventListener('change', sync); sync(); }
+})();
+</script>
+{% endif %}
+
+<div class="card">
+  <div class="card-header">
+    <form method="get" class="d-flex flex-wrap gap-2 filter-bar flex-fill">
+      <span class="text-secondary align-self-center small">到账日期</span>
+      <input type="date" name="start" value="{{ start|date:'Y-m-d' }}" class="form-control form-control-sm" style="width:auto">
+      <span class="text-secondary align-self-center small">至</span>
+      <input type="date" name="end" value="{{ end|date:'Y-m-d' }}" class="form-control form-control-sm" style="width:auto">
+      {% for f in filters %}
+        {% if f.type == 'select' %}
+          <select name="{{ f.name }}" class="form-select form-select-sm" style="width:auto">
+            <option value="">全部{{ f.label }}</option>
+            {% for v, t in f.options %}<option value="{{ v }}" {% if v == f.value %}selected{% endif %}>{{ t }}</option>{% endfor %}
+          </select>
+        {% else %}
+          <div class="input-icon"><span class="input-icon-addon">{% icon 'search' 16 %}</span>
+            <input name="{{ f.name }}" class="form-control form-control-sm" value="{{ f.value }}" placeholder="{{ f.label }}"></div>
+        {% endif %}
+      {% endfor %}
+      <button class="btn btn-primary btn-sm">{% icon 'search' 16 %}查询</button>
+      <a class="btn btn-primary btn-sm ms-auto" href="?panel=payment_new">{% icon 'plus' 16 %}新增回款</a>
+    </form>
+  </div>
+  <div class="table-responsive">
+  <table class="table table-vcenter card-table">
+    <thead><tr>
+      <th>到账日期</th><th>项目名称</th><th>项目类型</th><th>阶段</th><th class="num">到账金额</th>
+      <th class="w-1 text-end col-actions">操作</th>
+    </tr></thead>
+    <tbody>
+    {% for r in rows %}{% with s=r.stage p=r.project %}
+      <tr>
+        <td class="text-nowrap">{{ s.received_date|date:"Y-m-d" }}</td>
+        <td><a href="#" data-bs-toggle="modal" data-bs-target="#detail-{{ p.pk }}" title="点击查看项目详情"><b>{{ p.code }}</b> {{ p.name }}</a></td>
+        <td>{% if p.billing_mode == 'usage' %}<span class="badge bg-azure-lt">随量·{{ p.get_usage_cycle_display }}</span>{% else %}<span class="badge bg-green-lt">固定合同</span>{% endif %}</td>
+        <td class="text-nowrap">第{{ s.seq }}期{% if s.name %} {{ s.name }}{% endif %}</td>
+        <td class="num"><span class="amt-pos">+{{ s.received_amount|amount }}</span></td>
+        <td class="text-end text-nowrap col-actions">
+          <a class="btn btn-sm" href="?panel=payment&amp;pk={{ p.pk }}&amp;stage={{ s.pk }}">{% icon 'edit' 16 %}编辑</a>
+          <form method="post" class="d-inline" onsubmit="return confirm('确定删除该回款记录？删除后贡献收益将自动冲回，此操作不能撤销。')">{% csrf_token %}
+            <input type="hidden" name="action" value="payment_delete"><input type="hidden" name="stage" value="{{ s.pk }}">
+            <button class="btn btn-sm btn-outline-danger">{% icon 'trash' 16 %}删除</button></form>
+        </td>
+      </tr>
+    {% endwith %}{% empty %}
+      <tr><td colspan="6" class="empty">所选条件下没有回款记录</td></tr>
+    {% endfor %}
+    </tbody>
+    <tfoot>
+      <tr class="total-row"><td colspan="4">合计（共 {{ count }} 笔）</td><td class="num">{{ total|money }}</td><td></td></tr>
+    </tfoot>
+  </table>
+  </div>
+</div>
+
+{% for d in details %}{% with p=d.project %}
+<div class="modal modal-blur fade" id="detail-{{ p.pk }}" tabindex="-1" aria-hidden="true">
+  <div class="modal-dialog modal-xl modal-dialog-centered modal-dialog-scrollable" role="document">
+    <div class="card">
+      <div class="modal-header">
+        <h5 class="modal-title">项目详情：{{ p.code }} {{ p.name }}</h5>
+        <div class="text-secondary small ms-2">{{ p.rule }} · {{ p.get_status_display }}</div>
+        <button type="button" class="btn-close" data-bs-dismiss="modal" aria-label="关闭"></button>
+      </div>
+      <div class="modal-body">
+        {% include "core/_project_detail.html" with detail_uid=p.pk project=d.project report=d.detail.report received=d.detail.received pending=d.detail.pending can_edit=can_edit can_manage=d.detail.can_manage priority_cap=d.detail.priority_cap priority_used=d.detail.priority_used priority_left=d.detail.priority_left pending_claim_total=d.detail.pending_claim_total pending_claims=d.detail.pending_claims assignment_rows=d.detail.assignment_rows salaries=d.detail.salaries progress=d.detail.progress any_locked=d.detail.any_locked sync_logs=d.detail.sync_logs payments=d.detail.payments rule_roles=d.detail.rule_roles rule_members=d.detail.rule_members salary_total=d.detail.salary_total base_factor=d.detail.base_factor %}
+      </div>
+      <div class="modal-footer">
+        <button type="button" class="btn" data-bs-dismiss="modal">关闭</button>
+      </div>
+    </div>
+  </div>
+</div>
+{% endwith %}{% endfor %}
+{% endblock %}

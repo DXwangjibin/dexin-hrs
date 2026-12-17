@@ -1,17 +1,14 @@
 {% extends "core/base.html" %}
 {% load ui %}
-{% block actions %}
-  {% if is_gl and not panel %}<a class="btn btn-primary" href="?panel=new">{% icon 'plus' 18 %}新增业务类型</a>{% endif %}
-{% endblock %}
 {% block content %}
-{% if hint %}{% include "core/_hint.html" with text=hint %}{% endif %}
 {% if panel %}
-<div class="card mb-3"><div class="card-status-top bg-primary"></div>
-  <div class="card-header"><h3 class="card-title">{% if object %}编辑业务类型：{{ object }}{% else %}新增业务类型{% endif %}</h3>
+<div class="card mb-3" data-panel-modal><div class="card-status-top bg-primary"></div>
+  <div class="card-header"><h3 class="card-title">{% if object %}编辑分配规则：{{ object }}{% else %}新增分配规则{% endif %}</h3>
     <div class="card-actions"><a class="btn btn-sm" href="{{ request.path }}">关闭</a></div></div>
-  <form method="post">{% csrf_token %}
+  <form method="post" onsubmit="return confirm('修改分配规则后，已过账项目将在下次保存时按新规则重算并追加差额。确定保存吗？')">{% csrf_token %}
     <input type="hidden" name="action" value="save">
     {% if object %}<input type="hidden" name="pk" value="{{ object.pk }}">{% endif %}
+    {% if hint %}{% include "core/_hint.html" with text=hint %}{% endif %}
     <div class="card mb-3">
       <div class="card-header"><h3 class="card-title">基本信息</h3></div>
       <div class="card-body">{% include "core/_fields.html" %}</div>
@@ -23,18 +20,35 @@
     </div></div>
   </form>
   {% if object %}
-  <form method="post" class="card-body border-top d-flex justify-content-end" onsubmit="return confirm('确定删除业务类型“{{ object }}”？此操作不能撤销。')">{% csrf_token %}
+  <form method="post" class="card-body border-top d-flex justify-content-end" onsubmit="return confirm('确定删除分配规则“{{ object }}”？此操作不能撤销。')">{% csrf_token %}
     <input type="hidden" name="action" value="delete"><input type="hidden" name="pk" value="{{ object.pk }}">
-    <button class="btn btn-outline-danger">{% icon 'trash' 18 %}删除该业务类型</button>
+    <button class="btn btn-outline-danger">{% icon 'trash' 18 %}删除该分配规则</button>
   </form>
   {% endif %}
 </div>
 {% endif %}
 
 <div class="card">
+  <div class="card-header">
+    <form method="get" class="d-flex flex-wrap gap-2 filter-bar w-100">
+      {% for f in filters %}
+        {% if f.type == 'select' %}
+          <select name="{{ f.name }}" class="form-select form-select-sm" style="width:auto">
+            <option value="">全部{{ f.label }}</option>
+            {% for v, t in f.options %}<option value="{{ v }}" {% if v == f.value %}selected{% endif %}>{{ t }}</option>{% endfor %}
+          </select>
+        {% else %}
+          <div class="input-icon"><span class="input-icon-addon">{% icon 'search' 16 %}</span>
+            <input name="{{ f.name }}" class="form-control form-control-sm" value="{{ f.value }}" placeholder="{{ f.label }}"></div>
+        {% endif %}
+      {% endfor %}
+      <button class="btn btn-primary btn-sm">{% icon 'search' 16 %}查询</button>
+      {% if is_gl %}<a class="btn btn-primary btn-sm ms-auto" href="?panel=new">{% icon 'plus' 16 %}新增分配规则</a>{% endif %}
+    </form>
+  </div>
   <div class="table-responsive">
   <table class="table table-vcenter card-table">
-    <thead><tr><th>业务类型</th><th>基数扣居间费</th><th class="num">全体股东比例</th><th>贡献人角色</th>
+    <thead><tr><th>分配规则</th><th>基数扣居间费</th><th class="num">全体股东比例</th><th>贡献人角色</th>
       <th class="w-1 text-end col-actions">操作</th></tr></thead>
     <tbody>
     {% for r in rows %}

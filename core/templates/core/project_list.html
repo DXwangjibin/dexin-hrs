@@ -1,17 +1,30 @@
 {% extends "core/base.html" %}
 {% load ui %}
-{% block actions %}
-  {% if can_edit and not panel %}<a class="btn btn-primary" href="?panel=new">{% icon 'plus' 18 %}新建项目</a>{% endif %}
-{% endblock %}
 {% block content %}
-{% if panel == 'new' or panel == 'edit' %}
-<div class="card mb-3"><div class="card-status-top bg-primary"></div>
-  <div class="card-header"><h3 class="card-title">{% if object %}编辑项目：{{ object.code }} {{ object.name }}{% else %}新建项目{% endif %}</h3>
+{% if panel == 'new' %}
+{# 先选合同类型：两种合同的字段差别很大，分别进入各自的表单页面 #}
+<div class="card mb-3" style="max-width:760px" data-panel-modal><div class="card-status-top bg-primary"></div>
+  <div class="card-header"><h3 class="card-title">新建项目：选择合同类型</h3>
+    <div class="card-actions"><a class="btn btn-sm" href="{{ request.path }}">关闭</a></div></div>
+  <div class="card-body"><div class="row row-cards">
+    <div class="col-12 col-md-6"><a class="card card-link" href="?panel=new_fixed"><div class="card-body">
+      <h3 class="card-title">{% icon 'briefcase' 20 %} 固定合同项目</h3>
+      <div class="text-secondary small">填合同额、居间费和付款阶段明细，各阶段计划金额合计等于合同额；到账合计不能超过合同额。</div>
+    </div></a></div>
+    <div class="col-12 col-md-6"><a class="card card-link" href="?panel=new_usage"><div class="card-body">
+      <h3 class="card-title">{% icon 'trending-up' 20 %} 随量计量项目</h3>
+      <div class="text-secondary small">不设合同额和居间费：按业务流水 × 随量比例计费，应收款由本系统向周边系统拉取，也可手工补录。</div>
+    </div></a></div>
+  </div></div>
+</div>
+{% elif form_mode and form %}
+<div class="card mb-3" data-panel-modal><div class="card-status-top bg-primary"></div>
+  <div class="card-header"><h3 class="card-title">{% if object %}编辑项目：{{ object.code }} {{ object.name }}{% elif form_mode == 'usage' %}新建随量项目{% else %}新建固定项目{% endif %}</h3>
     <div class="card-actions"><a class="btn btn-sm" href="{{ request.path }}">关闭</a></div></div>
   <form method="post">{% csrf_token %}
     <input type="hidden" name="action" value="save">
+    <input type="hidden" name="mode" value="{{ form_mode }}">
     {% if object %}<input type="hidden" name="pk" value="{{ object.pk }}">{% endif %}
-    {# 一、通用字段：固定项目与随量项目都一样 #}
     <div class="card-body">
       {% if hint %}{% include "core/_hint.html" with text=hint %}{% endif %}
       {% if form.non_field_errors %}<div class="alert alert-danger">{% for e in form.non_field_errors %}<div>{{ e }}</div>{% endfor %}</div>{% endif %}
@@ -19,50 +32,58 @@
       <div class="row g-3">
         {% include "core/_field.html" with field=form.name %}
         {% include "core/_field.html" with field=form.rule %}
-        {% include "core/_field.html" with field=form.billing_mode %}
+        {% if form_mode == 'fixed' %}
+        {# 合同额、居间费是固定合同特有字段；随量表单不出现 #}
         {% include "core/_field.html" with field=form.contract_amount %}
         {% include "core/_field.html" with field=form.intermediary_fee %}
+        {% endif %}
         {% include "core/_field.html" with field=form.sign_date %}
+        {% if form_mode == 'usage' %}
         {% include "core/_field.html" with field=form.contribution_priority_amount %}
+        {% endif %}
       </div>
       {% for h in form.hidden_fields %}{{ h }}{% endfor %}
     </div>
-    {# 二、随量项目专属：计量与周边系统接口（由“收费模式”切换显示） #}
-    <div class="card-body border-top" data-billing="usage">
-      <h3 class="card-title mb-1">{% icon 'refresh' 18 %}随量计量与周边系统接口</h3>
-      <div class="text-secondary small mb-3">
-        应收款由本系统按期向周边系统拉取（计划付款金额 = 业务流水 × 随量比例），<b>回款金额仍在“回款”面板手工登记</b>。
-        该模式下“合同额”是预估上限：到账合计不能超过它。接口未连通时可以先不填接口地址，只在下方“付款阶段”里手工补录。
-      </div>
+    {% if form_mode == 'usage' %}
+    <div class="card-body border-top">
+      <h3 class="card-title mb-3">{% icon 'refresh' 18 %}随量计量</h3>
       <div class="row g-3">
         {% include "core/_field.html" with field=form.usage_cycle %}
         {% include "core/_field.html" with field=form.usage_rate %}
-        {% include "core/_field.html" with field=form.usage_amount_path %}
-        {% include "core/_field.html" with field=form.usage_api_url %}
-        {% include "core/_field.html" with field=form.usage_api_auth %}
-        {% include "core/_field.html" with field=form.usage_api_token %}
-        {% include "core/_field.html" with field=form.clear_usage_token %}
         {% include "core/_field.html" with field=form.usage_sync_enabled %}
       </div>
+      <button class="btn btn-sm btn-link px-0 mt-2" type="button" data-bs-toggle="collapse"
+              data-bs-target="#usage-api" aria-expanded="{% if object.usage_api_url %}true{% else %}false{% endif %}">
+        周边系统接口配置（按需展开）
+      </button>
+      <div class="collapse{% if object.usage_api_url %} show{% endif %}" id="usage-api">
+        <div class="row g-3 pt-2">
+          {% include "core/_field.html" with field=form.usage_api_url %}
+          {% include "core/_field.html" with field=form.usage_api_auth %}
+          {% include "core/_field.html" with field=form.usage_api_token %}
+          {% include "core/_field.html" with field=form.clear_usage_token %}
+          {% include "core/_field.html" with field=form.usage_amount_path %}
+        </div>
+      </div>
     </div>
-    {# 三、阶段表：固定项目填阶段明细，随量项目只做手工补录（计量期间列仅随量项目显示） #}
+    {% endif %}
+    {# 阶段表：仅固定合同项目有（各阶段计划金额合计 = 合同额） #}
     {% for label, fs in formsets %}
     <div class="card mb-3">
       <div class="card-header">
-        <h3 class="card-title">{% icon 'calendar' 18 %}<span data-billing="fixed">付款阶段明细</span><span data-billing="usage">付款阶段（手工补录）</span></h3>
-        <div class="card-subtitle ms-2" data-billing="fixed">各阶段计划金额合计必须等于合同额</div>
-        <div class="card-subtitle ms-2" data-billing="usage">接口未连通时在这里补录计划金额并填计量期间；手工录入的期间不会被自动拉取覆盖</div>
+        <h3 class="card-title">{% icon 'calendar' 18 %}付款阶段明细</h3>
+        <div class="card-subtitle ms-2">各阶段计划金额合计必须等于合同额</div>
         <div class="card-actions"><button type="button" class="btn btn-sm" onclick="addRow('{{ fs.prefix }}')">{% icon 'plus' 16 %}添加一行</button></div>
       </div>
       {{ fs.management_form }}
       {% if fs.non_form_errors %}<div class="alert alert-danger m-3 mb-0">{% for e in fs.non_form_errors %}<div>{{ e }}</div>{% endfor %}</div>{% endif %}
       <div class="table-responsive">
       <table class="table card-table table-edit mb-0" data-prefix="{{ fs.prefix }}">
-        <thead><tr>{% for field in fs.empty_form.visible_fields %}<th{% if field.name == 'period_key' %} data-billing="usage"{% endif %}>{{ field.label }}</th>{% endfor %}</tr></thead>
+        <thead><tr>{% for field in fs.empty_form.visible_fields %}<th>{{ field.label }}</th>{% endfor %}</tr></thead>
         <tbody>
         {% for row in fs %}
         <tr>
-          {% for field in row.visible_fields %}<td{% if field.name == 'period_key' %} data-billing="usage"{% endif %}>{{ field|bs:"form-control-sm" }}{% if field.errors %}<div class="invalid-feedback d-block">{% for e in field.errors %}{{ e }} {% endfor %}</div>{% endif %}</td>{% endfor %}
+          {% for field in row.visible_fields %}<td>{{ field|bs:"form-control-sm" }}{% if field.errors %}<div class="invalid-feedback d-block">{% for e in field.errors %}{{ e }} {% endfor %}</div>{% endif %}</td>{% endfor %}
           {% for h in row.hidden_fields %}{{ h }}{% endfor %}
         </tr>
         {% if row.non_field_errors %}<tr><td colspan="99"><div class="text-danger small">{% for e in row.non_field_errors %}{{ e }}</div>{% endfor %}</td></tr>{% endif %}
@@ -70,7 +91,7 @@
         </tbody>
       </table>
       </div>
-      <template id="tpl-{{ fs.prefix }}"><tr>{% for field in fs.empty_form.visible_fields %}<td{% if field.name == 'period_key' %} data-billing="usage"{% endif %}>{{ field|bs:"form-control-sm" }}</td>{% endfor %}{% for h in fs.empty_form.hidden_fields %}{{ h }}{% endfor %}</tr></template>
+      <template id="tpl-{{ fs.prefix }}"><tr>{% for field in fs.empty_form.visible_fields %}<td>{{ field|bs:"form-control-sm" }}</td>{% endfor %}{% for h in fs.empty_form.hidden_fields %}{{ h }}{% endfor %}</tr></template>
     </div>
     {% endfor %}
     <div class="card-body d-flex gap-2 border-top">
@@ -78,8 +99,8 @@
       <a class="btn" href="{{ request.path }}">取消</a>
     </div>
   </form>
-  {% if object and object.billing_mode == 'usage' %}
-  <div class="card-body border-top" data-billing="usage">
+  {% if object and form_mode == 'usage' %}
+  <div class="card-body border-top">
     <form method="post" class="d-flex flex-wrap gap-2 align-items-center">{% csrf_token %}
       <input type="hidden" name="action" value="sync"><input type="hidden" name="pk" value="{{ object.pk }}">
       <span class="text-secondary">立即同步期间</span>
@@ -96,7 +117,7 @@
   {% endif %}
 </div>
 {% elif panel == 'members' and object %}
-<div class="card mb-3"><div class="card-status-top bg-primary"></div>
+<div class="card mb-3" data-panel-modal><div class="card-status-top bg-primary"></div>
   <div class="card-header"><h3 class="card-title">项目成员：{{ object.code }} {{ object.name }}</h3>
     <div class="card-actions"><a class="btn btn-sm" href="{{ request.path }}">关闭</a></div></div>
   <div class="card-body">
@@ -148,21 +169,21 @@
       <tbody>
       {% for r in roles %}
       <tr><td>{{ r.role.name }}</td><td class="num">{{ r.role.ratio|pct }}</td><td class="num">{{ r.used|pct }}</td><td class="num">{{ r.left|pct }}</td></tr>
-      {% empty %}<tr><td colspan="4" class="empty">该业务类型还没有角色</td></tr>{% endfor %}
+      {% empty %}<tr><td colspan="4" class="empty">该分配规则还没有角色</td></tr>{% endfor %}
       </tbody>
     </table>
     </div>
   </form>
 </div>
 {% elif panel == 'detail' and object %}
-<div class="card mb-3"><div class="card-status-top bg-primary"></div>
+<div class="card mb-3" data-panel-modal><div class="card-status-top bg-primary"></div>
   <div class="card-header"><h3 class="card-title">项目详情：{{ object.code }} {{ object.name }}</h3>
     <div class="card-subtitle ms-2">{{ object.rule }} · <span class="badge bg-secondary-lt">{{ object.get_status_display }}</span>{% if object.initiator %} · 发起人 {{ object.initiator }}{% endif %}</div>
     <div class="card-actions"><a class="btn btn-sm" href="{{ request.path }}">关闭</a></div></div>
-  <div class="card-body">{% include "core/_project_detail.html" %}</div>
+  <div class="card-body">{% include "core/_project_detail.html" with detail_uid=object.pk %}</div>
 </div>
 {% elif panel == 'delete' and object %}
-<div class="card mb-3" style="max-width:560px"><div class="card-status-top bg-danger"></div>
+<div class="card mb-3" style="max-width:560px" data-panel-modal><div class="card-status-top bg-danger"></div>
   <form method="post" class="card-body">{% csrf_token %}
     <input type="hidden" name="action" value="delete"><input type="hidden" name="pk" value="{{ object.pk }}">
     <div class="d-flex gap-3"><span class="text-danger">{% icon 'alert-circle' 32 %}</span>
@@ -174,7 +195,7 @@
   </form>
 </div>
 {% elif panel == 'payment' and object %}
-<div class="card mb-3"><div class="card-status-top bg-primary"></div>
+<div class="card mb-3" data-panel-modal><div class="card-status-top bg-primary"></div>
   <div class="card-header"><h3 class="card-title">登记回款：{{ object.code }} {{ object.name }}</h3>
     <div class="card-actions"><a class="btn btn-sm" href="{{ request.path }}">关闭</a></div></div>
   <div class="card-body">
@@ -208,51 +229,65 @@
 </div>
 {% endif %}
 
-{# 新建/详情/编辑面板是聚焦当前项目的独立视图：不再渲染项目列表和其他项目的阶段弹窗 #}
-{% if panel != 'new' and panel != 'detail' and panel != 'edit' %}
+{# 新增/详情/编辑面板以弹窗浮在列表之上，列表始终渲染；关闭弹窗即回到列表 #}
 <div class="card">
   <div class="card-header">
-    <form method="get" class="d-flex flex-wrap gap-2 filter-bar">
+    <form method="get" class="d-flex flex-wrap gap-2 filter-bar flex-fill">
       {% for f in filters %}
         {% if f.type == 'select' %}
-          <select name="{{ f.name }}" class="form-select" style="width:auto" onchange="this.form.submit()">
+          <select name="{{ f.name }}" class="form-select form-select-sm" style="width:auto" onchange="this.form.submit()">
             <option value="">全部{{ f.label }}</option>
             {% for v, t in f.options %}<option value="{{ v }}" {% if v == f.value %}selected{% endif %}>{{ t }}</option>{% endfor %}
           </select>
         {% elif f.type == 'date' %}
           <span class="text-secondary align-self-center">{{ f.label }}</span>
-          <input type="date" name="{{ f.name }}" value="{{ f.value }}" class="form-control" style="width:auto">
+          <input type="date" name="{{ f.name }}" value="{{ f.value }}" class="form-control form-control-sm" style="width:auto">
         {% else %}
-          <div class="input-icon"><span class="input-icon-addon">{% icon 'search' 18 %}</span>
-            <input name="{{ f.name }}" class="form-control" value="{{ f.value }}" placeholder="{{ f.label }}"></div>
+          <div class="input-icon"><span class="input-icon-addon">{% icon 'search' 16 %}</span>
+            <input name="{{ f.name }}" class="form-control form-control-sm" value="{{ f.value }}" placeholder="{{ f.label }}"></div>
         {% endif %}
       {% endfor %}
-      <button class="btn">{% icon 'search' 18 %}查询</button>
-      {% if request.GET %}<a class="btn btn-link" href="{{ request.path }}">重置</a>{% endif %}
+      <button class="btn btn-primary btn-sm">{% icon 'search' 16 %}查询</button>
+      {% if not readonly %}
+      <div class="d-flex gap-1 align-items-center ms-auto">
+        <a class="btn btn-primary btn-sm" href="?panel=new_fixed">{% icon 'briefcase' 16 %}新建固定项目</a>
+        <a class="btn btn-primary btn-sm" href="?panel=new_usage">{% icon 'trending-up' 16 %}新建随量项目</a>
+      </div>
+      {% endif %}
     </form>
   </div>
   <div class="table-responsive">
   <table class="table table-vcenter card-table">
     <thead><tr>
-      <th>项目编号</th><th>项目名称</th><th>业务类型</th><th>状态</th>
-      <th class="num">合同额</th><th class="num">居间费</th><th class="num">已到账</th><th>签订日期</th>
+      <th>项目编号</th><th>项目名称</th><th>分配规则</th><th>合同类型</th><th>状态</th>
+      {% if readonly %}
+      <th>签订日期</th><th class="num">累计回款</th>
+      {% else %}
+      <th class="num">合同额</th><th class="num">居间费</th><th>签订日期</th>
       <th class="w-1 text-end col-actions">操作</th>
+      {% endif %}
     </tr></thead>
     <tbody>
     {% for r in rows %}{% with p=r.project %}
       <tr>
         <td><b>{{ p.code }}</b></td>
+        {% if readonly %}
+        <td><a href="#" data-bs-toggle="modal" data-bs-target="#detail-{{ p.pk }}" title="点击查看项目详情">{{ p.name }}</a></td>
+        {% else %}
         <td>{{ p.name }}</td>
-        <td>{{ p.rule }}{% if p.billing_mode == 'usage' %} <span class="badge bg-azure-lt" title="随量计量：应收款由本系统向周边系统拉取">随量·{{ p.get_usage_cycle_display }}</span>{% endif %}{% if p.contribution_priority_amount %} <span class="badge bg-purple-lt" title="额度内回款全部归贡献收益">优先贡献分配额度 {{ p.contribution_priority_amount|money }}</span>{% endif %}</td>
+        {% endif %}
+        <td>{{ p.rule }}{% if p.contribution_priority_amount %} <span class="badge bg-purple-lt" title="额度内回款全部归贡献收益">优先贡献分配额度 {{ p.contribution_priority_amount|money }}</span>{% endif %}</td>
+        <td>{% if p.billing_mode == 'usage' %}<span class="badge bg-azure-lt" title="按业务流水 × 随量比例计费，没有合同额">随量·{{ p.get_usage_cycle_display }}</span>{% else %}<span class="badge bg-green-lt">固定合同</span>{% endif %}</td>
         <td><span class="badge bg-secondary-lt">{{ p.get_status_display }}</span></td>
-        <td class="num"><a class="amount-link" href="#" data-bs-toggle="modal" data-bs-target="#stages-{{ p.pk }}" title="点击查看付款阶段与回款情况">{{ p.contract_amount|money }}</a></td>
-        <td class="num">{{ p.intermediary_fee|money }}</td>
+        {% if readonly %}
+        <td>{{ p.sign_date|date:"Y-m-d"|default:"-" }}</td>
         <td class="num">{{ r.received|money }}</td>
+        {% else %}
+        <td class="num">{% if p.billing_mode == 'usage' %}<span class="text-secondary" title="随量项目没有合同额">—</span>{% else %}<a class="amount-link" href="#" data-bs-toggle="modal" data-bs-target="#stages-{{ p.pk }}" title="点击查看付款阶段与回款情况">{{ p.contract_amount|money }}</a>{% endif %}</td>
+        <td class="num">{% if p.billing_mode == 'usage' %}<span class="text-secondary" title="随量项目没有居间费">—</span>{% else %}{{ p.intermediary_fee|money }}{% endif %}</td>
         <td>{{ p.sign_date|date:"Y-m-d"|default:"-" }}</td>
         <td class="text-end text-nowrap col-actions">
           <a class="btn btn-sm" href="?panel=detail&amp;pk={{ p.pk }}">详情</a>
-          {% if can_edit %}
-          <a class="btn btn-sm btn-outline-primary" href="?panel=payment&amp;pk={{ p.pk }}">回款</a>
           <a class="btn btn-sm" href="?panel=members&amp;pk={{ p.pk }}">成员</a>
           <div class="dropdown d-inline-block">
             <a href="#" class="btn btn-sm btn-action" data-bs-toggle="dropdown" data-bs-popper-config='{"strategy":"fixed"}' aria-expanded="false" title="更多操作">{% icon 'dots-vertical' 16 %}</a>
@@ -261,17 +296,18 @@
               <a class="dropdown-item text-danger" href="?panel=delete&amp;pk={{ p.pk }}">删除</a>
             </div>
           </div>
-          {% endif %}
         </td>
+        {% endif %}
       </tr>
     {% endwith %}{% empty %}
-      <tr><td colspan="9" class="empty">暂无数据</td></tr>
+      <tr><td colspan="{% if readonly %}7{% else %}9{% endif %}" class="empty">暂无数据</td></tr>
     {% endfor %}
     </tbody>
   </table>
   </div>
 </div>
 
+{% if not readonly %}
 {% for r in rows %}{% with p=r.project %}
 <div class="modal modal-blur fade" id="stages-{{ p.pk }}" tabindex="-1" aria-hidden="true">
   <div class="modal-dialog modal-lg modal-dialog-centered" role="document">
@@ -283,6 +319,7 @@
       </div>
       <div class="modal-body">
         <div class="row row-cards mb-3">
+          {% if p.billing_mode != 'usage' %}
           <div class="col-6 col-lg-3"><div class="card card-sm kpi"><div class="card-body">
             <div class="subheader">合同额</div><div class="h2 mb-0">{{ p.contract_amount|money }}</div>
             <div class="text-secondary small">签订 {{ p.sign_date|date:"Y-m-d"|default:"-" }}</div></div></div></div>
@@ -295,6 +332,12 @@
           <div class="col-6 col-lg-3"><div class="card card-sm kpi"><div class="card-body">
             <div class="subheader">回款率</div><div class="h2 mb-0">{{ r.received|ratio:p.contract_amount }}%</div>
             <div class="progress progress-sm mt-2"><div class="progress-bar bg-success" style="width:{{ r.received|ratio:p.contract_amount }}%"></div></div></div></div></div>
+          {% else %}
+          <div class="col-6 col-lg-3"><div class="card card-sm kpi"><div class="card-body">
+            <div class="subheader">已到账</div><div class="h2 mb-0 text-success">{{ r.received|money }}</div>
+            <div class="text-secondary small">共 {{ r.stages|length }} 个付款阶段</div></div></div></div>
+          <div class="col-12"><div class="text-secondary small">随量计量项目没有合同额：收款按业务流水 × 随量比例计费，按期到账即可。</div></div>
+          {% endif %}
         </div>
         <div class="table-responsive">
         <table class="table table-vcenter card-table">
@@ -328,21 +371,27 @@
   </div>
 </div>
 {% endwith %}{% endfor %}
+{% else %}
+{# 项目查询（只读）：项目名称点击弹窗项目详情（详情内容固定只读，不出现任何操作表单） #}
+{% for r in rows %}{% with p=r.project d=r.detail %}
+<div class="modal modal-blur fade" id="detail-{{ p.pk }}" tabindex="-1" aria-hidden="true">
+  <div class="modal-dialog modal-xl modal-dialog-centered modal-dialog-scrollable" role="document">
+    <div class="card">
+      <div class="modal-header">
+        <h5 class="modal-title">项目详情：{{ p.code }} {{ p.name }}</h5>
+        <div class="text-secondary small ms-2">{{ p.rule }} · {{ p.get_status_display }}</div>
+        <button type="button" class="btn-close" data-bs-dismiss="modal" aria-label="关闭"></button>
+      </div>
+      <div class="modal-body">
+        {% include "core/_project_detail.html" with detail_uid=p.pk project=d.project report=d.report received=d.received pending=d.pending can_edit=False can_manage=False priority_cap=d.priority_cap priority_used=d.priority_used priority_left=d.priority_left pending_claim_total=d.pending_claim_total pending_claims=d.pending_claims assignment_rows=d.assignment_rows salaries=d.salaries progress=d.progress any_locked=d.any_locked sync_logs=d.sync_logs payments=d.payments rule_roles=d.rule_roles rule_members=d.rule_members salary_total=d.salary_total base_factor=d.base_factor %}
+      </div>
+      <div class="modal-footer">
+        <button type="button" class="btn" data-bs-dismiss="modal">关闭</button>
+      </div>
+    </div>
+  </div>
+</div>
+{% endwith %}{% endfor %}
 {% endif %}
 {% endblock %}
-{% block scripts %}{% if panel == 'new' or panel == 'edit' %}{% include "core/_formset_js.html" %}
-<script>
-(function () {
-  var sel = document.getElementById('id_billing_mode');
-  if (!sel) return;
-  function apply() {
-    // 收费模式决定下半部分的形态：固定项目只填阶段明细，随量项目多一块接口信息
-    var mode = sel.value === 'usage' ? 'usage' : 'fixed';
-    document.querySelectorAll('[data-billing]').forEach(function (el) {
-      el.classList.toggle('d-none', el.getAttribute('data-billing') !== mode);
-    });
-  }
-  sel.addEventListener('change', apply);
-  apply();
-})();
-</script>{% endif %}{% endblock %}
+{% block scripts %}{% if form_mode and form %}{% include "core/_formset_js.html" %}{% endif %}{% endblock %}

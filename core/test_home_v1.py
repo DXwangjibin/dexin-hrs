@@ -63,15 +63,17 @@ class HomePageTest(TestCase):
     def test_partner_home_has_four_tabs_and_names(self):
         self.client.force_login(self.ls.user)  # 李四是 GP
         r = self.client.get(reverse("my_account"), {"tab": "rank", "range": "all"})
-        for k in ("概览", "我的项目", "我的账户流水", "我在全员中", "全员收益排行", "张三", "王五"):
+        for k in ("概览", "我的项目", "我的账户", "我的排名", "全员收益排行", "张三", "王五"):
             self.assertContains(r, k)
         # GP 菜单：可维护业务数据，但没有基础设置
-        self.assertContains(r, "收益看板")
-        self.assertContains(r, "日常维护")
+        self.assertNotContains(r, "收益看板")
+        self.assertContains(r, "项目管理")
         self.assertContains(r, ">GP</span>")
         self.assertNotContains(r, ">LP</span>")
         self.assertNotContains(r, "系统参数")
-        self.assertNotContains(r, "分配规则")
+        # 2026-12-17 默认角色：GP 除“系统”外全部菜单，可进入分配规则/人员管理查看（修改仍仅管理员）
+        self.assertContains(r, 'href="/rules/"')
+        self.assertContains(r, 'href="/partners/"')
 
     def test_lp_menu_is_readonly(self):
         """LP 菜单：只读查询，不出现维护菜单。"""
@@ -79,28 +81,30 @@ class HomePageTest(TestCase):
         self.ww.save(update_fields=["user"])
         self.client.force_login(self.ww.user)
         r = self.client.get(reverse("my_account"))
-        self.assertContains(r, "收益看板")
-        self.assertContains(r, "全员查询")
+        self.assertNotContains(r, "收益看板")  # 收益看板对 LP 不开放
+        self.assertContains(r, "项目查询")  # 固定查询页入口
+        self.assertContains(r, "回款查询")
         self.assertContains(r, ">LP</span>")
         self.assertNotContains(r, ">GP</span>")
-        self.assertNotContains(r, "日常维护")
+        self.assertNotContains(r, "项目管理")
         self.assertNotContains(r, "系统参数")
 
     def test_staff_ranking_is_anonymous(self):
         self.client.force_login(self.xz.user)
         r = self.client.get(reverse("my_account"), {"tab": "rank", "range": "all"})
-        self.assertContains(r, "我在全员中")
+        self.assertContains(r, "我的排名")
         self.assertContains(r, "员工小赵")
         self.assertContains(r, "成员 ")
         for name in ("张三", "李四", "王五"):
             self.assertNotContains(r, name)
         self.assertNotContains(r, "收益看板")  # 员工只有“我的主页”
 
-    def test_gl_menu_and_dashboard_ranking(self):
+    def test_gl_menu(self):
         self.client.force_login(self.zs.user)
-        r = self.client.get(reverse("home"))
-        for k in ("日常维护", "基础设置", "全员收益", "登记回款", "李四"):
+        r = self.client.get(reverse("my_account"))
+        for k in ("项目管理", "系统参数", "审计日志"):
             self.assertContains(r, k)
+        self.assertNotContains(r, "收益看板")
 
     def test_ledger_tab_after_period_filter(self):
         self.client.force_login(self.ls.user)

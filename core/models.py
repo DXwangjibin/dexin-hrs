@@ -140,9 +140,9 @@ class Partner(models.Model):
 
 
 class Rule(models.Model):
-    """业务类型分配规则，例如软件研发、系统运维。"""
+    """分配规则，例如软件研发、系统运维。"""
 
-    name = models.CharField("业务类型", max_length=50, unique=True)
+    name = models.CharField("分配规则", max_length=50, unique=True)
     deduct_intermediary = models.BooleanField("基数扣除居间费", default=True)
     shareholder_ratio = models.DecimalField("全体股东比例", **RATE, default=Decimal("0.5"))
 
@@ -197,7 +197,7 @@ class Project(models.Model):
         help_text="系统自动编号（P001 起顺延），保存时自动生成，不接受人工填写"
     )
     name = models.CharField("项目名称", max_length=200)
-    rule = models.ForeignKey(Rule, on_delete=models.PROTECT, verbose_name="业务类型")
+    rule = models.ForeignKey(Rule, on_delete=models.PROTECT, verbose_name="分配规则")
     contract_amount = models.DecimalField("合同额", **MONEY, validators=[MinValueValidator(0)])
     intermediary_fee = models.DecimalField("居间费", **MONEY, default=0, validators=[MinValueValidator(0)])
     sign_date = models.DateField("签订日期", null=True, blank=True)
@@ -492,6 +492,35 @@ class CompanyEntry(models.Model):
         ordering = ("date", "id")
 
 
+class MonthlyConfirm(models.Model):
+    """月度贡献分配确认单：确认当月收支结果与各人应得金额，归档锁定。
+
+    贡献收益在回款登记时已实时计入个人账户；本确认单是对当月分配结果的确认存档，
+    确认后如需调整数据，先取消确认。分红（股东池）在“季度分红”里处理，与本单无关。
+    """
+
+    year = models.PositiveSmallIntegerField("年")
+    month = models.PositiveSmallIntegerField("月")
+    receipts = models.DecimalField("当期回款", **MONEY)
+    expenses = models.DecimalField("当期费用", **MONEY)
+    distributable = models.DecimalField("可分配金额", **MONEY)
+    contribution = models.DecimalField("贡献分配合计", **MONEY)
+    confirmed_by = models.ForeignKey(
+        "auth.User", null=True, blank=True, on_delete=models.SET_NULL, verbose_name="确认人"
+    )
+    confirmed_at = models.DateTimeField("确认时间", default=timezone.now)
+
+    class Meta:
+        verbose_name = verbose_name_plural = "月度分配确认"
+        ordering = ("-year", "-month")
+        constraints = [
+            models.UniqueConstraint(fields=["year", "month"], name="uniq_monthly_confirm"),
+        ]
+
+    def __str__(self):
+        return f"{self.year}年{self.month:02d}月 分配确认"
+
+
 class StatementLog(models.Model):
     """对账表发送记录，避免重复发送。"""
 
@@ -540,3 +569,57 @@ class AccountEntry(models.Model):
     class Meta:
         verbose_name = verbose_name_plural = "账户流水"
         ordering = ("date", "id")
+
+
+class MenuPermission(models.Model):
+    """用户菜单权限：为每个账号单独分配可见/可访问的菜单页面。
+
+    menus 为 None 表示未配置，按角色默认菜单；为列表时是管理员显式勾选的菜单 url_name。
+    与角色权限取交集：角色本来就无权访问的菜单不会被放开。
+    """
+
+    user = models.OneToOneField(
+        "auth.User", on_delete=models.CASCADE, related_name="menu_permission", verbose_name="登录账号"
+    )
+    menus = models.JSONField("允许的菜单", null=True, blank=True, default=None)
+    updated_at = models.DateTimeField("更新时间", auto_now=True)
+
+    class Meta:
+        verbose_name = verbose_name_plural = "权限设置"
+
+    def __str__(self):
+        return f"{self.user.get_username()} 的菜单权限"
+
+
+class AuditLog(models.Model):
+    """审计日志：谁在什么时候做了什么。
+
+    由 core/audit.py 的模型信号自动写入（登录/退出、关键业务数据的新增/修改/删除），
+    页面只读，不提供手工录入与删除。
+    """
+
+    class Action(models.TextChoices):
+        CREATE = "create", "新增"
+        UPDATE = "update", "修改"
+        DELETE = "delete", "删除"
+        LOGIN = "login", "登录"
+        LOGOUT = "logout", "退出"
+
+    at = models.DateTimeField("时间", auto_now_add=True, db_index=True)
+    user = models.ForeignKey(
+        "auth.User", null=True, blank=True, on_delete=models.SET_NULL, related_name="audit_logs",
+        verbose_name="操作人",
+    )
+    user_name = models.CharField("操作人", max_length=100)  # 快照：账号停用/删除后仍可追溯
+    action = models.CharField("动作", max_length=8, choices=Action.choices, db_index=True)
+    model = models.CharField("对象类型", max_length=20, db_index=True)
+    obj = models.CharField("对象", max_length=200)
+    note = models.TextField("详情", blank=True)  # 修改类记录变更字段：旧值 → 新值
+    ip = models.GenericIPAddressField("IP", null=True, blank=True)
+
+    class Meta:
+        verbose_name = verbose_name_plural = "审计日志"
+        ordering = ("-at", "-id")
+
+    def __str__(self):
+        return f"{self.at:%Y-%m-%d %H:%M} {self.user_name} {self.get_action_display()} {self.obj}"

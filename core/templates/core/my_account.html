@@ -1,13 +1,10 @@
 {% extends "core/base.html" %}
 {% load ui %}
 {% block pretitle %}<div class="page-pretitle">个人主页</div>{% endblock %}
-{% block page_title %}{% if partner %}{{ partner }}{% else %}我的主页{% endif %}{% endblock %}
-{% block actions %}
-  {% if partner and panel != 'initiate' %}<a class="btn btn-primary" href="?panel=initiate">{% icon 'plus' 18 %}发起项目</a>{% endif %}
-{% endblock %}
+{% block page_title %}我的主页{% endblock %}
 {% block content %}
 {% if not partner %}
-<div class="alert alert-warning">当前登录账号还没有关联人员，请联系 GL 在“人员与账号”中为您开通。</div>
+<div class="alert alert-warning">当前登录账号还没有关联人员，请联系 GL 在“人员管理”中为您开通。</div>
 {% else %}
 
 {# ---------- 页内面板：发起项目 / 项目详情 ---------- #}
@@ -19,35 +16,42 @@
     <input type="hidden" name="action" value="initiate">
     {# 一、通用字段：固定项目与随量项目都一样 #}
     <div class="card-body">
-      {% include "core/_hint.html" with text="项目编号由系统自动生成（P001 起顺延），阶段序号按行顺序自动编号，不需要填写。发起后由 GL 审核，审核通过后其他人员才能申请加入；到账金额由 GL 在“项目管理”里登记。" %}
+      {% include "core/_hint.html" with text="项目编号自动生成（P001 起顺延）。发起后由 GL 审核；到账金额由 GL 登记。" %}
       {% if init_form.non_field_errors %}<div class="alert alert-danger">{% for e in init_form.non_field_errors %}<div>{{ e }}</div>{% endfor %}</div>{% endif %}
       <h3 class="card-title mb-3">{% icon 'briefcase' 18 %}基础信息</h3>
       <div class="row g-3">
         {% include "core/_field.html" with field=init_form.name %}
         {% include "core/_field.html" with field=init_form.rule %}
         {% include "core/_field.html" with field=init_form.billing_mode %}
-        {% include "core/_field.html" with field=init_form.contract_amount %}
-        {% include "core/_field.html" with field=init_form.intermediary_fee %}
+        {# 合同额、居间费是固定合同特有字段：随量项目不填，由后端统一置 0 #}
+        {% include "core/_field.html" with field=init_form.contract_amount data_billing="fixed" %}
+        {% include "core/_field.html" with field=init_form.intermediary_fee data_billing="fixed" %}
         {% include "core/_field.html" with field=init_form.sign_date %}
-        {% include "core/_field.html" with field=init_form.contribution_priority_amount %}
+        {% include "core/_field.html" with field=init_form.contribution_priority_amount data_billing="usage" %}
       </div>
       {% for h in init_form.hidden_fields %}{{ h }}{% endfor %}
     </div>
     {# 二、随量项目专属：计量与周边系统接口（由“收费模式”切换显示） #}
     <div class="card-body border-top" data-billing="usage">
-      <h3 class="card-title mb-1">{% icon 'refresh' 18 %}随量计量与周边系统接口</h3>
+      <h3 class="card-title mb-1">{% icon 'refresh' 18 %}随量计量</h3>
       <div class="text-secondary small mb-3">
-        应收款由本系统按期向周边系统拉取（计划付款金额 = 业务流水 × 随量比例），回款金额由 GL 在“项目管理”里登记。
-        该模式下“合同额”是预估上限：到账合计不能超过它。发起时<b>不需要填写付款阶段</b>；接口信息可以先留空，由 GL 审核后在“项目管理”里补全。
+        收款 = 业务流水 × 随量比例，由周边系统按期拉取；随量项目没有合同额和居间费，发起时不填付款阶段。
       </div>
       <div class="row g-3">
         {% include "core/_field.html" with field=init_form.usage_cycle %}
         {% include "core/_field.html" with field=init_form.usage_rate %}
-        {% include "core/_field.html" with field=init_form.usage_amount_path %}
-        {% include "core/_field.html" with field=init_form.usage_api_url %}
-        {% include "core/_field.html" with field=init_form.usage_api_auth %}
-        {% include "core/_field.html" with field=init_form.usage_api_token %}
         {% include "core/_field.html" with field=init_form.usage_sync_enabled %}
+      </div>
+      <button class="btn btn-sm btn-link px-0 mt-2" type="button" data-bs-toggle="collapse" data-bs-target="#init-usage-api" aria-expanded="false">
+        周边系统接口配置（按需展开）
+      </button>
+      <div class="collapse" id="init-usage-api">
+        <div class="row g-3 pt-2">
+          {% include "core/_field.html" with field=init_form.usage_amount_path %}
+          {% include "core/_field.html" with field=init_form.usage_api_url %}
+          {% include "core/_field.html" with field=init_form.usage_api_auth %}
+          {% include "core/_field.html" with field=init_form.usage_api_token %}
+        </div>
       </div>
     </div>
     {# 三、付款阶段计划：只有固定项目要填；随量项目整块隐藏（校验出错时保留显示，便于看到错误） #}
@@ -66,7 +70,7 @@
   <div class="card-header"><h3 class="card-title">项目详情：{{ project.code }} {{ project.name }}</h3>
     <div class="card-subtitle ms-2">{{ project.rule }} · <span class="badge bg-secondary-lt">{{ project.get_status_display }}</span></div>
     <div class="card-actions"><a class="btn btn-sm" href="{{ request.path }}?tab=projects">关闭</a></div></div>
-  <div class="card-body">{% include "core/_project_detail.html" %}</div>
+  <div class="card-body">{% include "core/_project_detail.html" with detail_uid=project.pk %}</div>
 </div>
 {% endif %}
 
@@ -74,8 +78,8 @@
 <ul class="nav nav-tabs nav-tabs-clean mb-3" role="tablist">
   <li class="nav-item"><a class="nav-link {% if tab == 'overview' %}active{% endif %}" href="?tab=overview" data-bs-toggle="tab" data-bs-target="#tab-overview" data-tab="overview">{% icon 'layout-dashboard' 18 %}概览</a></li>
   <li class="nav-item"><a class="nav-link {% if tab == 'projects' %}active{% endif %}" href="?tab=projects" data-bs-toggle="tab" data-bs-target="#tab-projects" data-tab="projects">{% icon 'briefcase' 18 %}我的项目{% if pending_count %}<span class="badge bg-yellow text-yellow-fg ms-1">{{ pending_count }}</span>{% endif %}</a></li>
-  <li class="nav-item"><a class="nav-link {% if tab == 'ledger' %}active{% endif %}" href="?tab=ledger" data-bs-toggle="tab" data-bs-target="#tab-ledger" data-tab="ledger">{% icon 'wallet' 18 %}我的账户流水</a></li>
-  <li class="nav-item"><a class="nav-link {% if tab == 'rank' %}active{% endif %}" href="?tab=rank" data-bs-toggle="tab" data-bs-target="#tab-rank" data-tab="rank">{% icon 'trophy' 18 %}我在全员中</a></li>
+  <li class="nav-item"><a class="nav-link {% if tab == 'ledger' %}active{% endif %}" href="?tab=ledger" data-bs-toggle="tab" data-bs-target="#tab-ledger" data-tab="ledger">{% icon 'wallet' 18 %}我的账户</a></li>
+  <li class="nav-item"><a class="nav-link {% if tab == 'rank' %}active{% endif %}" href="?tab=rank" data-bs-toggle="tab" data-bs-target="#tab-rank" data-tab="rank">{% icon 'trophy' 18 %}我的排名</a></li>
 </ul>
 
 <div class="tab-content">
@@ -151,7 +155,7 @@
   </section>
 
   <section class="report-section">
-    <h2><span class="no">04</span>我在全员中<small>{{ year }} 年</small></h2>
+    <h2><span class="no">04</span>我的排名<small>{{ year }} 年</small></h2>
     {% if year_pos %}
     <div class="d-flex flex-wrap align-items-center gap-4">
       {% include "core/_donut.html" with share=year_pos.share size=110 big=1 %}
@@ -182,7 +186,7 @@
       {% endwith %}{% empty %}<tr><td colspan="4" class="empty">暂无流水</td></tr>{% endfor %}
       </tbody>
     </table>
-    <div class="report-note">完整流水和导出见“我的账户流水”页签。数据由系统按每期回款和季度分红自动计算。</div>
+    <div class="report-note">完整流水和导出见“我的账户”页签。数据由系统按每期回款和季度分红自动计算。</div>
   </section>
 </article>
 </div>
@@ -234,7 +238,7 @@
       <td class="text-secondary">{% if r.progress %}{{ r.progress.date|date:"Y-m-d" }} {{ r.progress.content|truncatechars:40 }}{% else %}暂无{% endif %}</td>
       <td class="text-end"><a class="btn btn-sm" href="?panel=detail&amp;pk={{ p.pk }}">查看分配</a></td>
     </tr>
-    {% endwith %}{% empty %}<tr><td colspan="6" class="empty">还没有项目。可以在右上角“发起项目”，或在下面的项目里申请加入。</td></tr>{% endfor %}
+    {% endwith %}{% empty %}<tr><td colspan="6" class="empty">还没有项目。可以在下面的项目里申请加入。</td></tr>{% endfor %}
     </tbody>
   </table></div>
 </div>
@@ -243,12 +247,12 @@
   <div class="card-header"><h3 class="card-title">可申请加入的项目</h3>
     <div class="card-subtitle ms-2">选一个角色并填写你在该角色里的占比，由发起人确认</div></div>
   <div class="table-responsive"><table class="table table-vcenter card-table">
-    <thead><tr><th>项目</th><th>业务类型</th><th class="num">合同额</th><th>申请加入</th></tr></thead>
+    <thead><tr><th>项目</th><th>分配规则</th><th class="num">合同额</th><th>申请加入</th></tr></thead>
     <tbody>
     {% for p in open_projects %}
     <tr>
       <td><b>{{ p.code }}</b> {{ p.name }}</td>
-      <td>{{ p.rule.name }}</td><td class="num">{{ p.contract_amount|money }}</td>
+      <td>{{ p.rule.name }}</td><td class="num">{% if p.billing_mode == 'usage' %}<span class="text-secondary">—</span>{% else %}{{ p.contract_amount|money }}{% endif %}</td>
       <td>
         <form method="post" class="d-flex flex-wrap gap-2 align-items-center">{% csrf_token %}
           <input type="hidden" name="action" value="apply"><input type="hidden" name="project" value="{{ p.pk }}">
@@ -324,7 +328,7 @@
   <header class="report-head">
     <div class="flex-fill">
       <div class="report-kicker">全员收益对比</div>
-      <h1>我在全员中 · {% if range == 'all' %}累计{% else %}{{ year }} 年{% endif %}</h1>
+      <h1>我的排名 · {% if range == 'all' %}累计{% else %}{{ year }} 年{% endif %}</h1>
       <div class="report-meta">收益 = 已入账的贡献收益 + 分红收益（与账户流水一致，不含提取和扣款）{% if anonymous %}；其他成员匿名，只显示合计{% endif %}</div>
     </div>
     <div class="btn-group" data-print-hide>

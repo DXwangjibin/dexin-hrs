@@ -5,6 +5,7 @@ from django.contrib.auth.models import Group, User
 from django.test import TestCase
 from django.urls import reverse
 
+from . import models as m
 from . import sample
 from . import services as svc
 from .models import (
@@ -42,11 +43,13 @@ class ParticipateTest(TestCase):
         self.client.force_login(self.zs_u)
         r = self.client.get("/")
         self.assertEqual(r.status_code, 200)
-        self.assertContains(r, "我的主页")
-        self.assertContains(r, "我的账户流水")
-        # 未关联人员的管理员，首页直接进收益看板
+        self.assertContains(r, "个人主页")
+        self.assertContains(r, "我的账户")
+        # 未关联人员的管理员，首页停留在“我的主页”并提示关联
         self.client.force_login(self.gl)
-        self.assertRedirects(self.client.get("/"), reverse("home"))
+        r = self.client.get("/")
+        self.assertEqual(r.status_code, 200)
+        self.assertContains(r, "还没有关联人员")
 
     def test_partner_initiates_project_and_gl_approves(self):
         rule = Rule.objects.get(name="软件研发")
@@ -169,32 +172,41 @@ class ParticipateTest(TestCase):
         self.assertContains(r, "可申请加入的项目")
         self.assertContains(r, "P002")
 
-    def test_monthly_settlement_page_and_social(self):
+    def test_monthly_settlement_page_and_confirm(self):
+        """月度结算：收支结果 + 可分配金额 + 各人应得 + 确认/取消确认。"""
         self.client.force_login(self.gl)
         r = self.client.get(reverse("monthly_settlement"), {"year": 2026, "month": 8})
         self.assertEqual(r.status_code, 200)
-        self.assertContains(r, "社保基金预提")
-        self.assertContains(r, "固定费用录入")
-        self.assertContains(r, "当期回款")
-        self.assertContains(r, "当期分配")
-        before = FixedExpense.objects.filter(auto=True).count()
-        self.client.post(reverse("monthly_settlement"), {"action": "social", "year": 2026, "month": 8})
-        self.assertGreater(FixedExpense.objects.filter(auto=True).count(), before)
+        for k in ("当期回款", "当期费用", "可分配金额", "各人员应得金额", "确认本月分配"):
+            self.assertContains(r, k)
+        self.assertNotContains(r, "提取-工资")   # 分配方式不再在本页录入
+        self.assertNotContains(r, "社保基金预提")
+        # 确认 → 生成确认单并锁定；取消确认 → 可重新调整
+        r = self.client.post(reverse("monthly_settlement"),
+                             {"action": "confirm", "year": 2026, "month": 8}, follow=True)
+        self.assertContains(r, "分配已确认")
+        rec = m.MonthlyConfirm.objects.get(year=2026, month=8)
+        self.assertEqual(rec.distributable, rec.receipts - rec.expenses)
+        r = self.client.get(reverse("monthly_settlement"), {"year": 2026, "month": 8})
+        self.assertContains(r, "已确认")
+        self.assertNotContains(r, "确认本月分配")
+        r = self.client.post(reverse("monthly_settlement"),
+                             {"action": "confirm", "year": 2026, "month": 8}, follow=True)
+        self.assertContains(r, "已经确认过")
+        r = self.client.post(reverse("monthly_settlement"),
+                             {"action": "unconfirm", "year": 2026, "month": 8}, follow=True)
+        self.assertContains(r, "确认已取消")
+        self.assertFalse(m.MonthlyConfirm.objects.filter(year=2026, month=8).exists())
 
-    def test_monthly_fixed_expense_entry(self):
-        """当期费用里的“固定费用录入”：只收所选月份内的费用，日期越界不落库并回到弹窗。"""
+    def test_monthly_expense_entry_moved_to_expense_page(self):
+        """固定费用录入已整体移到“固定费用”页（含保存）。"""
         self.client.force_login(self.gl)
-        url = reverse("monthly_settlement")
-        r = self.client.post(url, {"action": "expense", "year": 2026, "month": 8, "date": "2026-08-15",
-                                   "category": "rent", "amount": "1200", "note": "8月房租"})
+        url = reverse("expense_list")
+        r = self.client.post(url, {"action": "save", "date": "2026-08-15", "category": "rent",
+                                   "amount": "1200", "note": "8月房租"})
         self.assertEqual(r.status_code, 302)
         e = FixedExpense.objects.get(date=dt.date(2026, 8, 15), category="rent")
         self.assertEqual((e.amount, e.auto, e.note), (D("1200"), False, "8月房租"))
-        r = self.client.post(url, {"action": "expense", "year": 2026, "month": 8, "date": "2026-09-01",
-                                   "category": "rent", "amount": "1200"})
-        self.assertEqual(r.status_code, 200)
-        self.assertContains(r, "费用日期应在 2026年8月 内")
-        self.assertFalse(FixedExpense.objects.filter(date=dt.date(2026, 9, 1), category="rent").exists())
 
     def test_partner_cannot_run_monthly_social(self):
         self.client.force_login(self.ww_u)
@@ -217,16 +229,59 @@ class ParticipateTest(TestCase):
         other = next(rs.net for rs in bd2.roles if rs.role.id != role.id)
         self.assertEqual(bd2.unallocated, other)
 
-    def test_company_account_tabs(self):
+    def test_company_account_cash_flow(self):
+        """公司账户：无总账/明细账 TAB；当前余额 + 入出记录表（发生事件/摘要/入账/出账/余额）。"""
         self.client.force_login(self.gl)
         r = self.client.get(reverse("company_list"))
-        self.assertContains(r, "总账")
-        self.assertContains(r, "明细账")
-        for k in ("期初余额", "当期进账", "当期支出", "期末余额", "初始余额", "季度留存", "承担亏损"):
+        self.assertEqual(r.status_code, 200)
+        self.assertNotContains(r, "总账")
+        self.assertNotContains(r, "明细账")
+        self.assertNotContains(r, "公司账户只记公司层面的钱")  # 页顶说明栏已去掉
+        for k in ("当前余额", "发生事件", "摘要", "入账金额", "出账金额", "余额"):
             self.assertContains(r, k)
-        d = self.client.get(reverse("company_list"), {"tab": "detail", "start": "2025-01-01"})
-        for k in ("期初余额", "本期入", "本期出", "余额", "本期合计", "来源", "手工录入", "结算自动"):
-            self.assertContains(d, k)
+        self.assertEqual(r.context["balance"], r.context["total_in"] - r.context["total_out"])
+
+    def test_company_account_events(self):
+        """入账含项目回款；出账含固定费用/股东分红/月结分配。"""
+        from . import models as m
+        self.client.force_login(self.gl)
+        base = self.client.get(reverse("company_list")).context
+        base_in, base_out, base_bal = base["total_in"], base["total_out"], base["balance"]
+        rule = Rule.objects.get(name="软件研发")
+        prj = Project.objects.create(code="P900", name="现金流测试", rule=rule, contract_amount=D("1000"))
+        PaymentStage.objects.create(project=prj, seq=1, name="首付款", planned_amount=D("1000"),
+                                    received_amount=D("1000"), received_date=dt.date(2026, 3, 5))
+        FixedExpense.objects.create(date=dt.date(2026, 3, 10), category="office", amount=D("200"), note="测试费")
+        m.DividendSettlement.objects.create(year=2026, quarter=1, pool=D("500"), expenses=D("200"),
+                                            result=D("300"), retained=D("0"), distributed=D("300"))
+        m.AccountEntry.objects.create(partner=self.zs, date=dt.date(2026, 4, 2), kind="pay_salary",
+                                      amount=D("-50"), note="工资")
+        r = self.client.get(reverse("company_list"))
+        self.assertEqual(r.status_code, 200)
+        for k in ("项目回款", "P900 现金流测试 · 第1期 首付款", "固定费用", "办公费用 · 测试费",
+                  "股东分红", "2026Q1 季度分红（分给合伙人）", "月结分配", "提取-工资"):
+            self.assertContains(r, k, msg_prefix=k)
+        # 增量校验：入账 +1000，出账 +550（固定费用 200 + 股东分红 300 + 月结分配 50），余额 +450
+        self.assertEqual(r.context["total_in"] - base_in, D("1000"))
+        self.assertEqual(r.context["total_out"] - base_out, D("550"))
+        self.assertEqual(r.context["balance"] - base_bal, D("450"))
+
+    def test_company_account_date_filter(self):
+        """公司账户工具栏支持起止日期：区间外的流水被过滤，余额按过滤后重算。"""
+        from . import models as m
+        self.client.force_login(self.gl)
+        rule = Rule.objects.get(name="软件研发")
+        prj = Project.objects.create(code="P901", name="日期过滤", rule=rule, contract_amount=D("500"))
+        PaymentStage.objects.create(project=prj, seq=1, planned_amount=D("500"),
+                                    received_amount=D("500"), received_date=dt.date(2026, 3, 5))
+        FixedExpense.objects.create(date=dt.date(2026, 3, 10), category="office", amount=D("120"))
+        r = self.client.get(reverse("company_list"), {"start": "2026-03-10", "end": "2026-03-10"})
+        self.assertEqual(r.status_code, 200)
+        self.assertNotContains(r, '<td class="text-nowrap">项目回款</td>')
+        self.assertContains(r, "固定费用")
+        self.assertEqual(r.context["total_in"], D("0"))
+        self.assertEqual(r.context["total_out"], D("120"))
+        self.assertEqual(r.context["balance"], D("-120"))
 
     def test_project_account_tabs(self):
         self.client.force_login(self.gl)

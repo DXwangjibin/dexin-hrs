@@ -1,12 +1,8 @@
 {% extends "core/base.html" %}
 {% load ui %}
-{% block actions %}
-  {% if can_edit and not panel %}<a class="btn btn-primary" href="?panel=new">{% icon 'plus' 18 %}新增费用</a>{% endif %}
-{% endblock %}
 {% block content %}
-{% if hint %}{% include "core/_hint.html" with text=hint %}{% endif %}
 {% if panel %}
-<div class="card mb-3"><div class="card-status-top bg-primary"></div>
+<div class="card mb-3" data-panel-modal><div class="card-status-top bg-primary"></div>
   <div class="card-header"><h3 class="card-title">{% if object %}编辑固定费用{% else %}新增固定费用{% endif %}</h3>
     <div class="card-actions"><a class="btn btn-sm" href="{{ request.path }}">关闭</a></div></div>
   <form method="post">{% csrf_token %}
@@ -23,24 +19,27 @@
 
 <div class="card">
   <div class="card-header">
-    <form method="get" class="d-flex flex-wrap gap-2 filter-bar">
+    <form method="get" class="d-flex flex-wrap gap-2 filter-bar flex-fill">
       {% for f in filters %}
         {% if f.type == 'select' %}
-          <select name="{{ f.name }}" class="form-select" style="width:auto">
+          <select name="{{ f.name }}" class="form-select form-select-sm" style="width:auto">
             <option value="">全部{{ f.label }}</option>
             {% for v, t in f.options %}<option value="{{ v }}" {% if v == f.value %}selected{% endif %}>{{ t }}</option>{% endfor %}
           </select>
         {% elif f.type == 'date' %}
           <span class="text-secondary align-self-center">{{ f.label }}</span>
-          <input type="date" name="{{ f.name }}" value="{{ f.value }}" class="form-control" style="width:auto">
+          <input type="date" name="{{ f.name }}" value="{{ f.value }}" class="form-control form-control-sm" style="width:auto">
         {% else %}
-          <div class="input-icon"><span class="input-icon-addon">{% icon 'search' 18 %}</span>
-            <input name="{{ f.name }}" class="form-control" value="{{ f.value }}" placeholder="{{ f.label }}"></div>
+          <div class="input-icon"><span class="input-icon-addon">{% icon 'search' 16 %}</span>
+            <input name="{{ f.name }}" class="form-control form-control-sm" value="{{ f.value }}" placeholder="{{ f.label }}"></div>
         {% endif %}
       {% endfor %}
-      <button class="btn">{% icon 'search' 18 %}查询</button>
-      {% if request.GET %}<a class="btn btn-link" href="{{ request.path }}">重置</a>{% endif %}
+      <button class="btn btn-primary btn-sm">{% icon 'search' 16 %}查询</button>
     </form>
+    <div class="d-flex gap-1 align-items-center flex-shrink-0">
+      {% if can_edit %}<button class="btn btn-primary btn-sm" data-bs-toggle="modal" data-bs-target="#social-modal">{% icon 'refresh' 16 %}计提社保</button>{% endif %}
+      {% if can_edit %}<a class="btn btn-primary btn-sm" href="?panel=new">{% icon 'plus' 16 %}新增费用</a>{% endif %}
+    </div>
   </div>
   <div class="table-responsive">
   <table class="table table-vcenter card-table">
@@ -71,4 +70,26 @@
   </table>
   </div>
 </div>
+
+{% if can_edit %}
+<div class="modal modal-blur fade" id="social-modal" tabindex="-1" aria-hidden="true">
+  <div class="modal-dialog modal-sm modal-dialog-centered" role="document">
+    <div class="card">
+      <div class="modal-header"><h5 class="modal-title">计提社保</h5>
+        <button type="button" class="btn-close" data-bs-dismiss="modal" aria-label="关闭"></button></div>
+      <form method="post" action="{% url 'expense_list' %}">{% csrf_token %}
+        <div class="modal-body">
+          <div class="text-secondary small mb-2">按当月在册参保人员自动生成公司列支的社保费、公积金费用，并同步个人超额承担差额；可重复执行，重复执行只重算不重复记。</div>
+          <label class="form-label required">计提月份</label>
+          <input type="month" name="month" class="form-control" value="{% now 'Y-m' %}" required>
+        </div>
+        <div class="modal-footer">
+          <button type="button" class="btn" data-bs-dismiss="modal">取消</button>
+          <button class="btn btn-primary" name="action" value="social">{% icon 'check' 16 %}执行计提</button>
+        </div>
+      </form>
+    </div>
+  </div>
+</div>
+{% endif %}
 {% endblock %}

@@ -85,3 +85,8 @@ class SystemSettingAdmin(admin.ModelAdmin):
         if "smtp_from" in form.base_fields:
             form.base_fields["smtp_from"].help_text = f"如 {settings.COMPANY_NAME} {settings.SYSTEM_NAME} <hr@example.com>"
         return form
+
+
+@admin.register(m.MenuPermission)
+class MenuPermissionAdmin(admin.ModelAdmin):
+    list_display = ("user", "menus", "updated_at")

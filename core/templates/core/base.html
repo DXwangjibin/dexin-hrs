@@ -11,78 +11,136 @@
 <body>
 {% if user.is_authenticated %}
 {% with n=request.resolver_match.url_name|default:"" %}
+{% firstof me.name user.get_username as display_name %}
 <div class="page">
+  {# 上-左右结构：顶栏横贯全宽吸顶（左侧深色品牌区与侧栏连贯，右侧标题/操作/登录人信息） #}
+  <div class="page-header top-header d-print-none">
+    <div class="topbar-brand">
+      {% include "core/partials/logo.svg" with size=32 %}
+      <span class="brand-text"><b>{{ system_name }}</b><small>{{ company_name }}</small></span>
+    </div>
+    <div class="topbar-main">
+      <div class="container-xl">
+        <div class="row g-2 align-items-center flex-nowrap">
+          <div class="col min-w-0">
+            {% block pretitle %}{% if section %}<div class="page-pretitle">{{ section }}</div>{% endif %}{% endblock %}
+            <h2 class="page-title">{% block page_title %}{{ title }}{% endblock %}</h2>
+          </div>
+          <div class="col-auto ms-auto"><div class="btn-list">{% block actions %}{% endblock %}</div></div>
+          <div class="col-auto">
+            <div class="dropdown">
+              <a href="#" class="topbar-user topbar-user-toggle" data-bs-toggle="dropdown" aria-expanded="false" role="button" title="账号菜单">
+                <span class="avatar avatar-sm topbar-avatar">{{ display_name|slice:":1"|upper }}</span>
+                <div class="topbar-user-text">
+                  <div class="topbar-user-name">{{ display_name }}{% if me.identity == 'GP' %}<span class="badge bg-blue-lt">GP</span>{% elif me.identity == 'LP' %}<span class="badge bg-green-lt">LP</span>{% endif %}</div>
+                </div>
+                <span class="topbar-user-caret">{% icon 'chevron-down' 14 %}</span>
+              </a>
+              <div class="dropdown-menu dropdown-menu-end">
+                <a class="dropdown-item d-flex align-items-center gap-2" href="{% url 'password_change' %}">{% icon 'key' 16 %}改密码</a>
+                <div class="dropdown-divider"></div>
+                <form method="post" action="{% url 'logout' %}" class="m-0">{% csrf_token %}
+                  <button type="submit" class="dropdown-item d-flex align-items-center gap-2 text-danger">{% icon 'logout' 16 %}退出登录</button>
+                </form>
+              </div>
+            </div>
+          </div>
+        </div>
+      </div>
+    </div>
+  </div>
+  <div class="page-main">
   <aside class="navbar navbar-vertical navbar-expand-lg" data-bs-theme="dark">
     <div class="container-fluid">
       <button class="navbar-toggler" type="button" data-bs-toggle="collapse" data-bs-target="#sidebar-menu" aria-label="菜单">
         <span class="navbar-toggler-icon"></span>
       </button>
-      <div class="navbar-brand navbar-brand-autodark d-flex align-items-center gap-2">
-        {% include "core/partials/logo.svg" with size=36 %}
-        <span class="brand-text"><b>{{ system_name }}</b><small>{{ company_name }}</small></span>
-      </div>
-      <div class="navbar-nav flex-row d-lg-none">
-        <form method="post" action="{% url 'logout' %}" class="m-0">{% csrf_token %}
-          <button class="btn btn-ghost-light btn-icon" title="退出">{% icon 'logout' %}</button></form>
-      </div>
       <div class="collapse navbar-collapse" id="sidebar-menu">
-        <ul class="navbar-nav pt-lg-2">
-          {% if me %}
-          <li class="nav-item"><a class="nav-link {% if n == 'my_account' %}active{% endif %}" href="{% url 'my_account' %}">{% icon 'home' %}<span class="nav-link-title">我的主页</span></a></li>
+        <ul class="navbar-nav side-nav pt-lg-2">
+          {# 一级菜单固定五组：我的 / 公司 / 项目 / 报表 / 系统；权限只决定组内条目能否看到 #}
+          {% if me and menu_ok.my_account %}
+          <li class="side-group {% if section == '我的' %}active{% endif %}">
+            <a class="side-head" href="{% url 'my_account' %}"{% if n == 'my_account' %} aria-current="page"{% endif %} title="我的主页">
+              <span class="side-ico">{% icon 'user' 16 %}</span>
+              <span class="side-title">我的</span>
+            </a>
+          </li>
           {% endif %}
-          {% if can_view_all %}
-          <li class="nav-item"><a class="nav-link {% if n == 'home' %}active{% endif %}" href="{% url 'home' %}">{% icon 'layout-dashboard' %}<span class="nav-link-title">收益看板</span></a></li>
+          {% if menu_groups.company %}
+          <li class="side-group {% if section == '公司' %}active{% endif %}">
+            <a class="side-head" href="#menu-company" data-bs-toggle="collapse" role="button"
+               aria-expanded="{% if section == '公司' %}true{% else %}false{% endif %}">
+              <span class="side-ico">{% icon 'building-bank' 16 %}</span>
+              <span class="side-title">公司</span>
+              <span class="side-caret">{% icon 'chevron-right' 14 %}</span>
+            </a>
+            <div class="collapse {% if section == '公司' %}show{% endif %} side-body" id="menu-company">
+              {% if menu_ok.company_list %}<a class="side-link {% if n == 'company_list' %}active{% endif %}" href="{% url 'company_list' %}"{% if n == 'company_list' %} aria-current="page"{% endif %}>{% icon 'building-bank' 15 %}<span>公司账户</span></a>{% endif %}
+              {% if menu_ok.rule_list %}<a class="side-link {% if n == 'rule_list' %}active{% endif %}" href="{% url 'rule_list' %}"{% if n == 'rule_list' %} aria-current="page"{% endif %}>{% icon 'scale' 15 %}<span>分配规则</span></a>{% endif %}
+              {% if menu_ok.partner_list %}<a class="side-link {% if n == 'partner_list' %}active{% endif %}" href="{% url 'partner_list' %}"{% if n == 'partner_list' %} aria-current="page"{% endif %}>{% icon 'users' 15 %}<span>人员管理</span></a>{% endif %}
+              {% if menu_ok.expense_list %}<a class="side-link {% if n == 'expense_list' %}active{% endif %}" href="{% url 'expense_list' %}"{% if n == 'expense_list' %} aria-current="page"{% endif %}>{% icon 'receipt' 15 %}<span>固定费用</span></a>{% endif %}
+              {% if menu_ok.monthly_settlement %}<a class="side-link {% if n == 'monthly_settlement' %}active{% endif %}" href="{% url 'monthly_settlement' %}"{% if n == 'monthly_settlement' %} aria-current="page"{% endif %}>{% icon 'calendar' 15 %}<span>贡献结算</span></a>{% endif %}
+              {% if menu_ok.settlements %}<a class="side-link {% if n == 'settlements' %}active{% endif %}" href="{% url 'settlements' %}"{% if n == 'settlements' %} aria-current="page"{% endif %}>{% icon 'calendar-stats' 15 %}<span>股东分红</span></a>{% endif %}
+            </div>
+          </li>
           {% endif %}
-          {% if can_edit %}
-          <li class="nav-section">日常维护</li>
-          <li class="nav-item"><a class="nav-link {% if n == 'project_list' %}active{% endif %}" href="{% url 'project_list' %}">{% icon 'briefcase' %}<span class="nav-link-title">项目与回款</span></a></li>
-          <li class="nav-item"><a class="nav-link {% if n == 'expense_list' %}active{% endif %}" href="{% url 'expense_list' %}">{% icon 'receipt' %}<span class="nav-link-title">固定费用</span></a></li>
-          <li class="nav-item"><a class="nav-link {% if n == 'monthly_settlement' %}active{% endif %}" href="{% url 'monthly_settlement' %}">{% icon 'calendar' %}<span class="nav-link-title">月度结算</span></a></li>
-          <li class="nav-item"><a class="nav-link {% if n == 'settlements' %}active{% endif %}" href="{% url 'settlements' %}">{% icon 'calendar-stats' %}<span class="nav-link-title">季度分红</span></a></li>
-          <li class="nav-section">账户</li>
-          <li class="nav-item"><a class="nav-link {% if n == 'account_list' %}active{% endif %}" href="{% url 'account_list' %}">{% icon 'wallet' %}<span class="nav-link-title">人员账户</span></a></li>
-          <li class="nav-item"><a class="nav-link {% if n == 'company_list' %}active{% endif %}" href="{% url 'company_list' %}">{% icon 'building-bank' %}<span class="nav-link-title">公司账户</span></a></li>
-          <li class="nav-item"><a class="nav-link {% if n == 'project_accounts' %}active{% endif %}" href="{% url 'project_accounts' %}">{% icon 'folder' %}<span class="nav-link-title">项目账户</span></a></li>
-          <li class="nav-section">报表</li>
-          <li class="nav-item"><a class="nav-link {% if n == 'report_partners' %}active{% endif %}" href="{% url 'report_partners' %}">{% icon 'chart-bar' %}<span class="nav-link-title">人员收益报表</span></a></li>
-          <li class="nav-item"><a class="nav-link {% if n == 'report_projects' %}active{% endif %}" href="{% url 'report_projects' %}">{% icon 'report-analytics' %}<span class="nav-link-title">项目收益报表</span></a></li>
+          {% if menu_groups.project %}
+          <li class="side-group {% if section == '项目' %}active{% endif %}">
+            <a class="side-head" href="#menu-project" data-bs-toggle="collapse" role="button"
+               aria-expanded="{% if section == '项目' %}true{% else %}false{% endif %}">
+              <span class="side-ico">{% icon 'briefcase' 16 %}</span>
+              <span class="side-title">项目</span>
+              <span class="side-caret">{% icon 'chevron-right' 14 %}</span>
+            </a>
+            <div class="collapse {% if section == '项目' %}show{% endif %} side-body" id="menu-project">
+              {% if menu_ok.project_list %}<a class="side-link {% if n == 'project_list' %}active{% endif %}" href="{% url 'project_list' %}"{% if n == 'project_list' %} aria-current="page"{% endif %}>{% icon 'briefcase' 15 %}<span>项目管理</span></a>{% endif %}
+              {% if menu_ok.project_view %}<a class="side-link {% if n == 'project_view' %}active{% endif %}" href="{% url 'project_view' %}"{% if n == 'project_view' %} aria-current="page"{% endif %}>{% icon 'search' 15 %}<span>项目查询</span></a>{% endif %}
+              {% if menu_ok.payment_list %}<a class="side-link {% if n == 'payment_list' %}active{% endif %}" href="{% url 'payment_list' %}"{% if n == 'payment_list' %} aria-current="page"{% endif %}>{% icon 'cash' 15 %}<span>回款管理</span></a>{% endif %}
+              {% if menu_ok.payment_view %}<a class="side-link {% if n == 'payment_view' %}active{% endif %}" href="{% url 'payment_view' %}"{% if n == 'payment_view' %} aria-current="page"{% endif %}>{% icon 'coin' 15 %}<span>回款查询</span></a>{% endif %}
+            </div>
+          </li>
           {% endif %}
-          {% if is_gl %}
-          <li class="nav-section">基础设置</li>
-          <li class="nav-item"><a class="nav-link {% if n == 'partner_list' %}active{% endif %}" href="{% url 'partner_list' %}">{% icon 'users' %}<span class="nav-link-title">人员与账号</span></a></li>
-          <li class="nav-item"><a class="nav-link {% if n == 'rule_list' %}active{% endif %}" href="{% url 'rule_list' %}">{% icon 'scale' %}<span class="nav-link-title">分配规则</span></a></li>
-          <li class="nav-item"><a class="nav-link {% if n == 'settings' %}active{% endif %}" href="{% url 'settings' %}">{% icon 'settings' %}<span class="nav-link-title">系统参数</span></a></li>
-          {% elif not can_edit and can_view_all %}
-          <li class="nav-section">全员查询</li>
-          <li class="nav-item"><a class="nav-link {% if n == 'report_partners' %}active{% endif %}" href="{% url 'report_partners' %}">{% icon 'chart-bar' %}<span class="nav-link-title">人员收益报表</span></a></li>
-          <li class="nav-item"><a class="nav-link {% if n == 'report_projects' %}active{% endif %}" href="{% url 'report_projects' %}">{% icon 'report-analytics' %}<span class="nav-link-title">项目收益报表</span></a></li>
-          <li class="nav-item"><a class="nav-link {% if n == 'project_list' %}active{% endif %}" href="{% url 'project_list' %}">{% icon 'briefcase' %}<span class="nav-link-title">项目一览</span></a></li>
-          <li class="nav-item"><a class="nav-link {% if n == 'settlements' %}active{% endif %}" href="{% url 'settlements' %}">{% icon 'calendar-stats' %}<span class="nav-link-title">季度分红</span></a></li>
-          <li class="nav-item"><a class="nav-link {% if n == 'company_list' %}active{% endif %}" href="{% url 'company_list' %}">{% icon 'building-bank' %}<span class="nav-link-title">公司账户</span></a></li>
+          {% if menu_groups.report %}
+          <li class="side-group {% if section == '报表' %}active{% endif %}">
+            <a class="side-head" href="#menu-report" data-bs-toggle="collapse" role="button"
+               aria-expanded="{% if section == '报表' %}true{% else %}false{% endif %}">
+              <span class="side-ico">{% icon 'chart-bar' 16 %}</span>
+              <span class="side-title">报表</span>
+              <span class="side-caret">{% icon 'chevron-right' 14 %}</span>
+            </a>
+            <div class="collapse {% if section == '报表' %}show{% endif %} side-body" id="menu-report">
+              {% if menu_ok.report_partners %}
+              <a class="side-link {% if n == 'report_partners' %}active{% endif %}" href="{% url 'report_partners' %}"{% if n == 'report_partners' %} aria-current="page"{% endif %}>{% icon 'trending-up' 15 %}<span>人员收益表</span></a>
+              {% endif %}
+              {% if menu_ok.report_projects %}
+              <a class="side-link {% if n == 'report_projects' %}active{% endif %}" href="{% url 'report_projects' %}"{% if n == 'report_projects' %} aria-current="page"{% endif %}>{% icon 'report-analytics' 15 %}<span>项目分配表</span></a>
+              {% endif %}
+              {% if menu_ok.account_list %}
+              <a class="side-link {% if n == 'account_list' %}active{% endif %}" href="{% url 'account_list' %}"{% if n == 'account_list' %} aria-current="page"{% endif %}>{% icon 'wallet' 15 %}<span>人员账目表</span></a>
+              {% endif %}
+            </div>
+          </li>
+          {% endif %}
+          {% if menu_groups.system %}
+          <li class="side-group {% if section == '系统' %}active{% endif %}">
+            <a class="side-head" href="#menu-system" data-bs-toggle="collapse" role="button"
+               aria-expanded="{% if section == '系统' %}true{% else %}false{% endif %}">
+              <span class="side-ico">{% icon 'settings' 16 %}</span>
+              <span class="side-title">系统</span>
+              <span class="side-caret">{% icon 'chevron-right' 14 %}</span>
+            </a>
+            <div class="collapse {% if section == '系统' %}show{% endif %} side-body" id="menu-system">
+              {% if menu_ok.settings %}<a class="side-link {% if n == 'settings' %}active{% endif %}" href="{% url 'settings' %}"{% if n == 'settings' %} aria-current="page"{% endif %}>{% icon 'settings' 15 %}<span>系统参数</span></a>{% endif %}
+              {% if menu_ok.permission_list %}<a class="side-link {% if n == 'permission_list' %}active{% endif %}" href="{% url 'permission_list' %}"{% if n == 'permission_list' %} aria-current="page"{% endif %}>{% icon 'lock' 15 %}<span>权限设置</span></a>{% endif %}
+              {% if menu_ok.audit_log %}<a class="side-link {% if n == 'audit_log' %}active{% endif %}" href="{% url 'audit_log' %}"{% if n == 'audit_log' %} aria-current="page"{% endif %}>{% icon 'shield' 15 %}<span>审计日志</span></a>{% endif %}
+            </div>
+          </li>
           {% endif %}
         </ul>
-        <div class="sidebar-user mt-auto d-none d-lg-flex align-items-center gap-2">
-          {% firstof me.name user.get_username as display_name %}
-          <span class="avatar avatar-sm bg-primary-lt">{{ display_name|slice:":1"|upper }}</span>
-          <div class="flex-fill">{{ display_name }}{% if me.identity == 'GP' %}<span class="badge bg-blue-lt ms-1">GP</span>{% elif me.identity == 'LP' %}<span class="badge bg-green-lt ms-1">LP</span>{% endif %}<div class="small opacity-50"><a href="{% url 'password_change' %}" class="text-reset">改密码</a></div></div>
-          <form method="post" action="{% url 'logout' %}" class="m-0">{% csrf_token %}
-            <button class="btn btn-ghost-light btn-icon btn-sm" title="退出">{% icon 'logout' 18 %}</button></form>
-        </div>
       </div>
     </div>
   </aside>
   <div class="page-wrapper">
-    <div class="page-header d-print-none">
-      <div class="container-xl">
-        <div class="row g-2 align-items-center">
-          <div class="col">
-            {% block pretitle %}{% if section %}<div class="page-pretitle">{{ section }}</div>{% endif %}{% endblock %}
-            <h2 class="page-title">{% block page_title %}{{ title }}{% endblock %}</h2>
-          </div>
-          <div class="col-auto ms-auto"><div class="btn-list">{% block actions %}{% endblock %}</div></div>
-        </div>
-      </div>
-    </div>
     <div class="page-body">
       <div class="container-xl">
         {% for m in messages %}
@@ -93,9 +151,18 @@
         {% block content %}{% endblock %}
       </div>
     </div>
-    <footer class="footer footer-transparent d-print-none py-3">
-      <div class="container-xl text-secondary small">{{ system_name }} v1.0</div>
-    </footer>
+  </div>
+  </div>{# /.page-main #}
+  {# 列表页面板弹窗：?panel= 卡片由脚本移入这里显示，关闭即回到背后的列表 #}
+  {# Tabler 的 JS 不暴露全局 bootstrap，弹窗统一走 data-bs-toggle 声明式触发 #}
+  <button type="button" id="panelModalTrigger" data-bs-toggle="modal" data-bs-target="#panelModal" style="display:none"></button>
+  <div class="modal modal-blur fade" id="panelModal" tabindex="-1" aria-hidden="true">
+    <div class="modal-dialog modal-dialog-centered modal-dialog-scrollable modal-xl" role="document">
+      <div class="modal-content" id="panelModalContent">
+        {# 隐藏的关闭触发器：面板卡片自带的“关闭/取消”链接由脚本转调它，避免弹窗右上角出现两个关闭按钮 #}
+        <button type="button" id="panelModalClose" data-bs-dismiss="modal" aria-label="关闭" style="display:none"></button>
+      </div>
+    </div>
   </div>
 </div>
 {% endwith %}
@@ -104,5 +171,55 @@
 {% endif %}
 <script src="{% static 'core/vendor/tabler/tabler.min.js' %}"></script>
 {% block scripts %}{% endblock %}
+<script>
+/* 把 ?panel= 内联面板升级为弹窗：面板卡片照常由服务端渲染，这里把它移入全局 modal。
+   关闭弹窗用 replaceState 抹掉 panel/pk 参数，立即回到背后的列表，不刷新、也不用点菜单。 */
+(function () {
+  var panel = document.querySelector('[data-panel-modal]');
+  if (!panel) return;
+  var modalEl = document.getElementById('panelModal');
+  var box = document.getElementById('panelModalContent');
+  var trigger = document.getElementById('panelModalTrigger');
+  var closeBtn = document.getElementById('panelModalClose');
+  box.appendChild(panel);
+  var url = new URL(window.location.href);
+  url.searchParams.delete('panel');
+  url.searchParams.delete('pk');
+  var clean = url.pathname + (url.searchParams.toString() ? '?' + url.searchParams.toString() : '');
+  var path = window.location.pathname;
+  /* 面板里的“关闭/取消”链接（href 指向列表页）改为关闭弹窗，不整页跳转 */
+  box.addEventListener('click', function (e) {
+    var a = e.target.closest('a[href]');
+    if (!a) return;
+    var href = a.getAttribute('href');
+    if (href === path || href === clean || href === '') { e.preventDefault(); closeBtn.click(); }
+  });
+  modalEl.addEventListener('hidden.bs.modal', function () { history.replaceState(null, '', clean); });
+  trigger.click();
+})();
+
+/* 侧边栏手风琴：打开一组时自动收起其它已展开组，避免小屏菜单过长 */
+(function () {
+  var bodies = document.querySelectorAll('.side-body.collapse');
+  bodies.forEach(function (el) {
+    el.addEventListener('show.bs.collapse', function () {
+      document.querySelectorAll('.side-body.collapse.show').forEach(function (open) {
+        if (open === el) return;
+        var head = document.querySelector('[data-bs-toggle="collapse"][href="#' + open.id + '"]');
+        if (head) head.click();
+      });
+    });
+  });
+})();
+
+/* 上-左右布局：把页头实际高度写入 --topbar-h，侧栏吸顶位置与视口高度据此计算 */
+(function () {
+  var h = document.querySelector('.top-header');
+  if (!h) return;
+  var fit = function () { document.documentElement.style.setProperty('--topbar-h', h.offsetHeight + 'px'); };
+  fit();
+  window.addEventListener('resize', fit);
+})();
+</script>
 </body>
 </html>

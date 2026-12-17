@@ -14,7 +14,7 @@
       th.colSpan = mode === 'sum' ? 1 : +th.dataset.span;
     });
     document.querySelectorAll('[data-cols]').forEach(function (b) {
-      b.classList.toggle('btn-primary', b.dataset.cols === mode);
+      b.classList.toggle('active', b.dataset.cols === mode);
     });
     try { localStorage.setItem(KEY, mode); } catch (e) {}
     stick();

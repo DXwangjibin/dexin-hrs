@@ -1,5 +1,5 @@
 {% load ui %}
-<div class="col-12 col-md-6 col-xl-4">
+<div class="col-12 col-md-6 col-xl-4"{% if data_billing %} data-billing="{{ data_billing }}"{% endif %}>
   {% if field.widget_type == 'checkbox' %}
     <label class="form-label">&nbsp;</label>
     <label class="form-check form-switch">{{ field|bs }}<span class="form-check-label">{{ field.label }}</span></label>

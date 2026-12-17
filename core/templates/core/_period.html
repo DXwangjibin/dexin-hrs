@@ -1,17 +1,17 @@
 {% load ui %}
 <form method="get" class="card mb-3"><div class="card-body py-2 d-flex flex-wrap align-items-center gap-2 filter-bar">
   {% if tab %}<input type="hidden" name="tab" value="{{ tab }}">{% endif %}
-  <span class="text-secondary">期间</span>
-  <input type="date" class="form-control" name="start" value="{{ start|date:'Y-m-d' }}">
-  <span class="text-secondary">至</span>
-  <input type="date" class="form-control" name="end" value="{{ end|date:'Y-m-d' }}">
+  <span class="text-secondary small">期间</span>
+  <input type="date" class="form-control form-control-sm" name="start" value="{{ start|date:'Y-m-d' }}" style="width:auto">
+  <span class="text-secondary small">至</span>
+  <input type="date" class="form-control form-control-sm" name="end" value="{{ end|date:'Y-m-d' }}" style="width:auto">
   {% if selector %}
-  <span class="text-secondary ms-2">{{ selector.label }}</span>
-  <select name="{{ selector.name }}" class="form-select" onchange="this.form.submit()">
+  <span class="text-secondary small ms-2">{{ selector.label }}</span>
+  <select name="{{ selector.name }}" class="form-select form-select-sm" style="width:auto" onchange="this.form.submit()">
     {% for o in selector.options %}<option value="{{ o.pk }}" {% if o.pk == selector.selected %}selected{% endif %}>{{ o }}{% if o.active is False %}（离职）{% endif %}</option>{% endfor %}
   </select>
   {% endif %}
-  <button class="btn btn-primary">{% icon 'search' 18 %}查询</button>
-  {% if export %}<button class="btn" name="export" value="1">{% icon 'file-spreadsheet' 18 %}导出 Excel</button>{% endif %}
-  {% if export_url %}<a class="btn" href="{{ export_url }}?start={{ start|date:'Y-m-d' }}&end={{ end|date:'Y-m-d' }}">{% icon 'file-spreadsheet' 18 %}导出 Excel</a>{% endif %}
+  <button class="btn btn-primary btn-sm">{% icon 'search' 16 %}查询</button>
+  {% if export %}<button class="btn btn-primary btn-sm" name="export" value="1">{% icon 'file-spreadsheet' 16 %}导出 Excel</button>{% endif %}
+  {% if export_url %}<a class="btn btn-primary btn-sm" href="{{ export_url }}?start={{ start|date:'Y-m-d' }}&end={{ end|date:'Y-m-d' }}">{% icon 'file-spreadsheet' 16 %}导出 Excel</a>{% endif %}
 </div></form>

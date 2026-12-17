@@ -1,10 +1,6 @@
 {% extends "core/base.html" %}
 {% load ui static %}
 {% block pretitle %}<div class="page-pretitle">报表 · 每行一人</div>{% endblock %}
-{% block actions %}
-  <a class="btn" href="{% url 'report_projects' %}">{% icon 'report-analytics' 18 %}按项目看</a>
-  <a class="btn btn-primary" href="?export=1">{% icon 'file-spreadsheet' 18 %}导出 Excel</a>
-{% endblock %}
 {% block content %}
 <div class="row row-cards mb-3">
   <div class="col-6 col-lg-3"><div class="card card-sm"><div class="card-body"><div class="subheader">贡献收益合计</div><div class="h2 m-0">{{ grand.contribution|money }}</div><div class="small text-secondary">{{ rows|length }} 人 · {{ projects|length }} 个项目</div></div></div></div>
@@ -41,7 +37,6 @@
     </tr></tfoot>{% endif %}
   </table>
   </div>
-  <div class="card-footer text-secondary small">“账户实得”是实际记入个人账户的收益（贡献 + 季度结算后实发分红），与个人主页、收益看板一致。其余各列是项目口径：贡献收益按阶段到账计算；分红（参考）= 项目股东池 × 持股份额，未扣固定费用，用于看各项目给每人带来多少收益。</div>
 </div>
 {% endblock %}
 {% block scripts %}<script src="{% static 'core/report.js' %}"></script>{% endblock %}

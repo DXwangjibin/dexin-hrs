@@ -29,7 +29,7 @@ class AccessTest(TestCase):
         self.assertTrue(self.ls.must_change_password)
         c = self.client_class()
         self.assertTrue(c.login(username="lisi", password=pw))
-        self.assertRedirects(c.get(reverse("home")), reverse("password_change"))
+        self.assertRedirects(c.get(reverse("my_account")), reverse("password_change"))
         r = c.post(reverse("password_change"), {"old_password": pw, "new_password1": "Dexin-2026-ok",
                                                 "new_password2": "Dexin-2026-ok"})
         self.assertRedirects(r, reverse("my_account"))
@@ -39,7 +39,7 @@ class AccessTest(TestCase):
         # 李四是 GP：可编辑业务数据，但基础设置仍仅管理员
         self.assertNotEqual(c.post(reverse("project_list"), {"action": "save"}).status_code, 403)
         self.assertEqual(c.get(reverse("settings")).status_code, 403)
-        # 人员与账号、分配规则：列表可只读查看，提交修改仅管理员
+        # 人员管理、分配规则：列表可只读查看，提交修改仅管理员
         self.assertEqual(c.get(reverse("partner_list")).status_code, 200)
         self.assertEqual(c.post(reverse("partner_list"), {"action": "save", "name": "x"}).status_code, 403)
         self.assertEqual(c.get(reverse("rule_list")).status_code, 200)
@@ -60,8 +60,9 @@ class AccessTest(TestCase):
         r = c.get(reverse("my_account"))
         self.assertContains(r, ">LP</span>")
         self.assertNotContains(r, ">GP</span>")
-        self.assertNotContains(r, "日常维护")
-        self.assertContains(r, "全员查询")
+        self.assertNotContains(r, "项目管理")  # LP 无管理页入口
+        self.assertContains(r, "项目查询")  # 固定查询页入口，LP 可进
+        self.assertContains(r, "回款查询")
 
     def test_staff_sees_only_own(self):
         pw = self.create_account(self.xz, "xiaozhao")
@@ -70,7 +71,7 @@ class AccessTest(TestCase):
         self.xz.save()
         c = self.client_class()
         c.login(username="xiaozhao", password=pw)
-        for name in ("home", "project_list", "report_partners", "account_list", "company_list"):
+        for name in ("project_list", "report_partners", "account_list", "company_list"):
             self.assertRedirects(c.get(reverse(name)), reverse("my_account"), msg_prefix=name)
         r = c.get(reverse("my_account"))
         self.assertContains(r, "P001")
@@ -115,7 +116,7 @@ class AccessTest(TestCase):
         User.objects.create_user("nobody", password="x")
         c = self.client_class()
         c.login(username="nobody", password="x")
-        self.assertRedirects(c.get(reverse("home")), reverse("my_account"))
+        self.assertRedirects(c.get(reverse("project_list")), reverse("my_account"))
         self.assertContains(c.get(reverse("my_account")), "还没有关联人员")
 
     def test_login_page_hides_business_info(self):

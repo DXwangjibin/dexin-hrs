@@ -107,7 +107,7 @@ class RuleForm(forms.ModelForm):
         # 规则比例会改变所有使用该规则项目的分配；已结算季度用过的规则不能再改比例
         if self.instance.pk and _in_settled_quarter(_settled_dates(m.PaymentStage.objects.filter(project__rule=self.instance))) \
                 and {"deduct_intermediary", "shareholder_ratio"} & set(self.changed_data):
-            raise ValidationError(f"该业务类型已被已结算季度的到账使用，不能修改比例（{LOCKED_QUARTER_MSG}）")
+            raise ValidationError(f"该分配规则已被已结算季度的到账使用，不能修改比例（{LOCKED_QUARTER_MSG}）")
         return data
 
 
@@ -131,7 +131,7 @@ class BaseRoleFormSet(forms.BaseInlineFormSet):
                 )
         if self.instance.pk and _in_settled_quarter(_settled_dates(m.PaymentStage.objects.filter(project__rule=self.instance))) \
                 and any(f.cleaned_data.get("DELETE") or f.changed_data for f in self.forms if f.cleaned_data):
-            raise ValidationError(f"该业务类型已被已结算季度的到账使用，不能修改角色或比例（{LOCKED_QUARTER_MSG}）")
+            raise ValidationError(f"该分配规则已被已结算季度的到账使用，不能修改角色或比例（{LOCKED_QUARTER_MSG}）")
         total = sum(
             (f.cleaned_data["ratio"] for f in self.forms if f.cleaned_data and not f.cleaned_data.get("DELETE")),
             Decimal(0),
@@ -147,6 +147,8 @@ RoleFormSet = inlineformset_factory(
 
 
 class ProjectForm(StyledMixin, forms.ModelForm):
+    """项目表单基类：通用字段与校验。按合同类型拆出 FixedProjectForm / UsageProjectForm 两个子类。"""
+
     usage_api_token = forms.CharField(
         label="接口凭据", required=False, widget=forms.PasswordInput(render_value=False),
         help_text="加密保存，不回显；留空表示不修改",
@@ -161,10 +163,12 @@ class ProjectForm(StyledMixin, forms.ModelForm):
 
     def __init__(self, *args, **kwargs):
         super().__init__(*args, **kwargs)
-        # 兼容不带新字段的提交（老页面、脚本、并行会话的测试）：缺失时沿用项目原值
+        # 兼容不带新字段的提交（老页面、脚本、并行会话的测试）：缺失时沿用项目原值。
+        # 子类只保留各自合同类型的字段，循环里先判断字段是否存在。
         for name in ("billing_mode", "usage_cycle", "contribution_priority_amount",
                      "usage_api_url", "usage_api_auth", "usage_rate", "usage_amount_path", "usage_sync_enabled"):
-            self.fields[name].required = False
+            if name in self.fields:
+                self.fields[name].required = False
         if self.instance.usage_api_token_enc:
             self.fields["usage_api_token"].help_text = "已保存（加密，不回显）；留空表示不修改"
 
@@ -192,15 +196,15 @@ class ProjectForm(StyledMixin, forms.ModelForm):
         if data.get("intermediary_fee") and data.get("contract_amount") is not None:
             if data["intermediary_fee"] > data["contract_amount"]:
                 raise ValidationError("居间费不能大于合同额")
-        if data.get("billing_mode") == m.Project.BillingMode.USAGE and not data.get("contract_amount"):
-            raise ValidationError("随量计量项目的合同额请填预估上限（大于 0）：到账合计不能超过它")
-        # 合同额、居间费、业务类型、优先贡献分配额度都会改变已到账阶段的分配；已结算季度锁定后不能再动
+        # 合同额、居间费、分配规则、优先贡献分配额度都会改变已到账阶段的分配；已结算季度锁定后不能再动。
+        # 只检查本表单实际包含的字段（随量表单没有合同额/居间费）。
+        locked = [n for n in ("rule", "contract_amount", "intermediary_fee", "contribution_priority_amount")
+                  if n in self.fields]
         if self.instance.pk and _in_settled_quarter(_settled_dates(self.instance.stages)) and any(
-            data.get(name) != getattr(self.instance, name)
-            for name in ("rule", "contract_amount", "intermediary_fee", "contribution_priority_amount")
+            data.get(name) != getattr(self.instance, name) for name in locked
         ):
             raise ValidationError(
-                f"项目有到账阶段{LOCKED_QUARTER_MSG}（不能修改合同额、居间费、业务类型或优先贡献分配额度）"
+                f"项目有到账阶段{LOCKED_QUARTER_MSG}（不能修改合同额、居间费、分配规则或优先贡献分配额度）"
             )
         return data
 
@@ -210,6 +214,31 @@ class ProjectForm(StyledMixin, forms.ModelForm):
             obj.usage_api_token = ""
         elif self.cleaned_data.get("usage_api_token"):
             obj.usage_api_token = self.cleaned_data["usage_api_token"]
+        if commit:
+            obj.save()
+        return obj
+
+
+class FixedProjectForm(ProjectForm):
+    """固定合同项目：填合同额、居间费和付款阶段明细（各阶段计划合计等于合同额）。"""
+
+    class Meta(ProjectForm.Meta):
+        fields = ["name", "rule", "contract_amount", "intermediary_fee", "sign_date"]
+
+
+class UsageProjectForm(ProjectForm):
+    """随量计量合同项目：不设合同额和居间费，按业务流水 × 随量比例计费，应收款由本系统向周边系统拉取。"""
+
+    class Meta(ProjectForm.Meta):
+        fields = ["name", "rule", "sign_date", "contribution_priority_amount",
+                  "usage_cycle", "usage_rate", "usage_amount_path",
+                  "usage_api_url", "usage_api_auth", "usage_sync_enabled"]
+
+    def save(self, commit=True):
+        obj = super().save(commit=False)
+        # 随量项目没有合同额概念：新建时置 0（分配引擎对随量不再使用合同额），编辑时保留原值不动
+        if obj.contract_amount is None:
+            obj.contract_amount = Decimal("0")
         if commit:
             obj.save()
         return obj
@@ -251,12 +280,12 @@ class BaseStageFormSet(AutoSeqStageFormSetMixin, forms.BaseInlineFormSet):
                 raise ValidationError(f"第{f.instance.seq}期已有过账记录，不能删除（可把到账金额改为 0 冲回）。")
         contract = self.instance.contract_amount
         planned = sum((f.cleaned_data["planned_amount"] for f in live), Decimal(0))
-        # 随量计量项目的应收款由本系统向周边系统拉取，不要求合计等于合同额（合同额只是预估上限）
+        # 随量计量项目的应收款由本系统按业务流水计费，没有合同额，不校验计划合计与到账上限
         usage = self.instance.billing_mode == m.Project.BillingMode.USAGE
         if contract is not None and live and not usage and planned != contract:
             raise ValidationError(f"各阶段计划金额合计 {planned} 应等于合同额 {contract}")
         received = sum((f.cleaned_data.get("received_amount") or 0 for f in live), Decimal(0))
-        if contract is not None and received > contract:
+        if contract is not None and not usage and received > contract:
             raise ValidationError(f"到账合计 {received} 超过合同额 {contract}")
         if usage:
             # 手工补录要标明期间，拉取据此识别并跳过该期间
@@ -287,7 +316,10 @@ StageFormSet = inlineformset_factory(m.Project, m.PaymentStage, form=StageForm, 
 
 
 class PaymentForm(StyledMixin, forms.Form):
-    """快速登记回款：选一个付款阶段，录入本次实际到账金额和日期。"""
+    """快速登记回款：录入本次实际到账金额和日期。
+
+    传入 fixed_stage 时为“按回款提示执行回款”：项目与阶段已由提示确定，只填金额与日期。
+    """
 
     stage = forms.ModelChoiceField(label="付款阶段", queryset=m.PaymentStage.objects.none())
     received_amount = forms.DecimalField(
@@ -295,7 +327,7 @@ class PaymentForm(StyledMixin, forms.Form):
     )
     received_date = forms.DateField(label="到账日期")
 
-    def __init__(self, *args, project=None, **kwargs):
+    def __init__(self, *args, project=None, fixed_stage=None, **kwargs):
         super().__init__(*args, **kwargs)
         if project is not None:
             self.project = project
@@ -304,6 +336,18 @@ class PaymentForm(StyledMixin, forms.Form):
                 f"第{s.seq}期{s.name or ''}（计划 {s.planned_amount}，已到账 {s.received_amount}）"
             )
             self.initial.setdefault("received_date", dt.date.today())
+        if fixed_stage is not None:
+            self.fixed_stage = fixed_stage
+            self.fields["stage"].queryset = m.PaymentStage.objects.filter(pk=fixed_stage.pk)
+            self.fields["stage"].widget = forms.HiddenInput()
+            self.initial.setdefault("stage", fixed_stage.pk)
+            if fixed_stage.received_date:  # 编辑已有回款记录：初值取当前到账值
+                self.initial["received_amount"] = fixed_stage.received_amount
+                self.initial["received_date"] = fixed_stage.received_date
+            else:  # 按回款提示登记下一待回款阶段：金额默认填入计划未收余额
+                remaining = fixed_stage.planned_amount - fixed_stage.received_amount
+                if remaining > 0:
+                    self.initial.setdefault("received_amount", remaining)
 
     def clean(self):
         data = super().clean()
@@ -312,7 +356,9 @@ class PaymentForm(StyledMixin, forms.Form):
             if quarter_settled(date) or (stage.received_date and quarter_settled(stage.received_date)):
                 raise ValidationError("到账日期所在季度已分红结算，请先到“季度分红”冲正该季度")
             project = getattr(self, "project", None)
-            if project is not None and amount is not None:
+            # 上限校验只针对固定合同项目；随量计量按业务流水计费，没有合同额上限
+            if project is not None and amount is not None \
+                    and project.billing_mode != m.Project.BillingMode.USAGE:
                 others = project.stages.exclude(pk=stage.pk).aggregate(s=Sum("received_amount"))["s"] or Decimal(0)
                 total = others + amount
                 if total > project.contract_amount:
@@ -323,6 +369,89 @@ class PaymentForm(StyledMixin, forms.Form):
         stage = self.cleaned_data["stage"]
         stage.received_amount = self.cleaned_data["received_amount"]
         stage.received_date = self.cleaned_data["received_date"]
+        stage.save(update_fields=["received_amount", "received_date"])
+        return stage
+
+
+class ProjectPaymentForm(StyledMixin, forms.Form):
+    """工具栏“新增回款”：人工选择项目后登记到账，用于系统没有提醒的回款。
+
+    固定合同：必须选择该项目的付款阶段（按阶段回款）；
+    随量合同：填计量期间（随量回款），期间已有阶段则复用，没有则按本次到账金额新建回款阶段。
+    """
+
+    project = forms.ModelChoiceField(label="项目", queryset=m.Project.objects.none())
+    stage = forms.ModelChoiceField(label="付款阶段（固定合同）", queryset=m.PaymentStage.objects.none(), required=False)
+    period_key = forms.CharField(
+        label="计量期间（随量合同）", max_length=16, required=False,
+        help_text="如 2026-11（按月）或 2026-Q1（按季）；期间已有阶段自动匹配，没有则新建回款阶段",
+    )
+    received_amount = forms.DecimalField(
+        label="到账金额", max_digits=14, decimal_places=2, min_value=Decimal("0.01")
+    )
+    received_date = forms.DateField(label="到账日期")
+
+    def __init__(self, *args, **kwargs):
+        super().__init__(*args, **kwargs)
+        self.fields["project"].queryset = m.Project.objects.order_by("code")
+        self.fields["stage"].queryset = (m.PaymentStage.objects.select_related("project")
+                                         .order_by("project__code", "seq"))
+        self.fields["stage"].label_from_instance = lambda s: (
+            f"{s.project.code} {s.project.name} · 第{s.seq}期{s.name or ''}"
+            f"（计划 {s.planned_amount}，已到账 {s.received_amount}）"
+        )
+        self.initial.setdefault("received_date", dt.date.today())
+
+    def clean(self):
+        data = super().clean()
+        project, stage = data.get("project"), data.get("stage")
+        date, amount = data.get("received_date"), data.get("received_amount")
+        period = (data.get("period_key") or "").strip()
+        data["period_key"] = period
+        if project is None:
+            return data
+        if project.billing_mode == m.Project.BillingMode.USAGE:
+            data["stage"] = None
+            if not period:
+                raise ValidationError("随量合同请填写计量期间（如 2026-11 或 2026-Q1）")
+            existing = project.stages.filter(period_key=period).first()
+            if existing and existing.received_date and quarter_settled(existing.received_date):
+                raise ValidationError("该期间回款所在季度已分红结算，请先到“季度分红”冲正该季度")
+            if existing is None and date is not None and quarter_settled(date):
+                raise ValidationError("到账日期所在季度已分红结算，请先到“季度分红”冲正该季度")
+            return data
+        data["period_key"] = ""
+        if stage is None:
+            raise ValidationError("固定合同请选择该项目的付款阶段")
+        if stage.project_id != project.pk:
+            raise ValidationError("付款阶段不属于所选项目，请重新选择")
+        if date is not None:
+            if quarter_settled(date) or (stage.received_date and quarter_settled(stage.received_date)):
+                raise ValidationError("到账日期所在季度已分红结算，请先到“季度分红”冲正该季度")
+            if stage.project.billing_mode != m.Project.BillingMode.USAGE and amount is not None:
+                others = (stage.project.stages.exclude(pk=stage.pk)
+                          .aggregate(s=Sum("received_amount"))["s"] or Decimal(0))
+                total = others + amount
+                if total > stage.project.contract_amount:
+                    raise ValidationError(f"到账合计 {total} 超过合同额 {stage.project.contract_amount}")
+        return data
+
+    def save(self):
+        project = self.cleaned_data["project"]
+        amount, date = self.cleaned_data["received_amount"], self.cleaned_data["received_date"]
+        if project.billing_mode == m.Project.BillingMode.USAGE:
+            period = self.cleaned_data["period_key"]
+            stage = project.stages.filter(period_key=period).first()
+            if stage is None:
+                stage = m.PaymentStage(project=project, period_key=period, planned_amount=amount,
+                                       name=f"{period} 随量回款")
+            stage.received_amount = amount
+            stage.received_date = date
+            stage.save()
+            return stage
+        stage = self.cleaned_data["stage"]
+        stage.received_amount = amount
+        stage.received_date = date
         stage.save(update_fields=["received_amount", "received_date"])
         return stage
 
@@ -448,6 +577,9 @@ class ProjectInitiateForm(StyledMixin, forms.ModelForm):
         for name in ("billing_mode", "usage_cycle", "contribution_priority_amount",
                      "usage_api_url", "usage_api_auth", "usage_rate", "usage_amount_path", "usage_sync_enabled"):
             self.fields[name].required = False
+        # 合同额、居间费只对固定合同有意义：随量发起时不填，由 clean 统一置 0
+        self.fields["contract_amount"].required = False
+        self.fields["intermediary_fee"].required = False
 
     def clean(self):
         data = super().clean()
@@ -465,11 +597,16 @@ class ProjectInitiateForm(StyledMixin, forms.ModelForm):
             raise ValidationError("周边系统接口地址必须以 http:// 或 https:// 开头")
         if url and not data.get("usage_rate"):
             raise ValidationError("填写了周边系统接口地址，请同时填写随量比例（0.02 表示 2%）")
-        if data.get("intermediary_fee") and data.get("contract_amount") is not None:
-            if data["intermediary_fee"] > data["contract_amount"]:
+        if data.get("billing_mode") == m.Project.BillingMode.USAGE:
+            # 随量计量项目没有合同额和居间费概念：按业务流水 × 随量比例计费
+            data["contract_amount"] = Decimal("0")
+            data["intermediary_fee"] = data.get("intermediary_fee") or Decimal("0")
+        else:
+            if not data.get("contract_amount"):
+                raise ValidationError("请填写合同额")
+            data["intermediary_fee"] = data.get("intermediary_fee") or Decimal("0")
+            if data.get("intermediary_fee") and data["intermediary_fee"] > data["contract_amount"]:
                 raise ValidationError("居间费不能大于合同额")
-        if data.get("billing_mode") == m.Project.BillingMode.USAGE and not data.get("contract_amount"):
-            raise ValidationError("随量计量项目的合同额请填预估上限（大于 0）：到账合计不能超过它")
         return data
 
     def save(self, commit=True):

@@ -28,7 +28,8 @@ class FinanceViewTest(TestCase):
 
     def test_pages_render_for_viewer(self):
         self.client.force_login(self.viewer)
-        for url in (reverse("settlements") + "?year=2026&quarter=1&preview=1", reverse("account_list"),
+        # 只读合伙人走独立的固定查询页；管理页（settlements）改为 403
+        for url in (reverse("settlement_view") + "?year=2026&quarter=1&preview=1", reverse("account_list"),
                     reverse("account_list") + f"?tab=detail&person={self.zs.pk}", reverse("report_projects"),
                     reverse("report_partners"), reverse("monthly_settlement")):
             self.assertEqual(self.client.get(url).status_code, 200, url)
@@ -87,16 +88,15 @@ class FinanceViewTest(TestCase):
         self.assertEqual({e.partner_id: e.amount for e in AccountEntry.objects.filter(settlement=again)}, dividends)
 
     def test_monthly_withdraw(self):
+        """提取（工资/报销等）不再走月度结算页：由人员账户页代录，本人主页后续自助。"""
         self.client.force_login(self.gl)
         before = svc.balance(self.ls)
-        data = {"year": 2026, "month": 7, "date": "2026-07-31",
-                f"{self.ls.pk}-pay_salary": "5000", f"{self.ls.pk}-pay_reimburse": "300.5"}
-        r = self.client.post(reverse("monthly_settlement"), data)
+        r = self.client.post(reverse("account_list"),
+                             {"person": self.ls.pk, "date": "2026-07-31", "kind": "pay_salary", "amount": "5000"})
         self.assertEqual(r.status_code, 302)
+        self.client.post(reverse("account_list"),
+                         {"person": self.ls.pk, "date": "2026-07-31", "kind": "pay_reimburse", "amount": "300.5"})
         self.assertEqual(svc.balance(self.ls), before - D("5300.50"))
-        r = self.client.post(reverse("monthly_settlement"),
-                             {"year": 2026, "month": 7, f"{self.ls.pk}-pay_exit": "-1"})
-        self.assertContains(r, "金额应大于 0")
 
     def test_account_withdraw_and_adjust(self):
         self.client.force_login(self.gl)
@@ -177,7 +177,7 @@ class FinanceViewTest(TestCase):
         self.assertEqual(r.status_code, 200)
         self.assertTrue(r.context["by_stage"])
         self.assertContains(r, "第1期")
-        self.assertContains(r, "小计")
+        self.assertContains(r, "全部合计")
         r = self.client.get(reverse("report_projects"), {"view": "stage", "export": 1})
         wb = load_workbook(BytesIO(r.content))
         self.assertEqual(wb.sheetnames, ["项目汇总", "分阶段汇总", "阶段明细"])
@@ -345,14 +345,32 @@ class P2RegressionTest(TestCase):
                                                kind=m.AccountEntry.Kind.ADJUST, amount=D("1"))
         self.client.post(url, {"person": self.zs.pk, "action": "reverse", "entry": recent.pk}, follow=True)
         self.assertEqual(m.AccountEntry.objects.count(), base + 2)
-        # 月度结算页的支出核销也一样
-        r = self.client.post(reverse("monthly_settlement"), {"date": "2026-05-31", f"{self.zs.pk}-pay_salary": "1"},
+        # 已结算季度内的提取核销也一样（提取现在走人员账户页/本人主页）
+        r = self.client.post(reverse("account_list"),
+                             {"person": self.zs.pk, "date": "2026-05-31", "kind": "pay_salary", "amount": "1"},
                              follow=True)
         self.assertContains(r, "已分红结算，账户不能再手工记账")
         self.assertEqual(m.AccountEntry.objects.count(), base + 2)
 
 
 class SettlementOrderTest(TestCase):
+    def test_manual_retained_amount(self):
+        """GP 录入公司保留金额：按录入值留存，最终可分配 = 结余 − 保留。"""
+        Partner.objects.create(name="乙", identity="GP", share_ratio=D("1"), insured=False)
+        m.CompanyEntry.objects.create(date=dt.date(2026, 1, 1), kind="initial", amount=D("10000"))
+        rule = m.Rule.objects.create(name="留存测试规则", shareholder_ratio=D("1"))
+        prj = Project.objects.create(code="P960", name="留存测试", rule=rule, contract_amount=D("1000"))
+        PaymentStage.objects.create(project=prj, seq=1, planned_amount=D("1000"),
+                                    received_amount=D("1000"), received_date=dt.date(2026, 1, 15))
+        prev = svc.preview_quarter(2026, 1, retained=D("300"))
+        self.assertEqual(prev["retained"], D("300"))
+        self.assertEqual(prev["distributed"], D("700"))
+        st = svc.settle_quarter(2026, 1, retained=D("300"))
+        self.assertEqual((st.retained, st.distributed), (D("300"), D("700")))
+        self.assertEqual(m.CompanyEntry.objects.filter(kind="retain", settlement=st).get().amount, D("300"))
+        self.assertEqual({e.partner_id: e.amount for e in st.accountentry_set.all()},
+                         {Partner.objects.get(name="乙").id: D("700")})
+
     def test_settling_later_quarter_first_does_not_reuse_company_money(self):
         """先结算后面的季度、再补结算前面的季度，公司余额不能被重复承担成负数。"""
         Partner.objects.create(name="甲", identity="GP", share_ratio=D("1"))

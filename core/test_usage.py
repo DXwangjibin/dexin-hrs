@@ -174,9 +174,15 @@ class UsageProjectFormTest(TestCase):
         self._post(billing_mode="fixed")
         self.assertFalse(m.Project.objects.exists())
 
-    def test_usage_project_requires_contract_estimate(self):
+    def test_usage_project_has_no_contract_amount(self):
+        """随量计量项目没有合同额概念：提交里带不带合同额都能创建，落库一律为 0。"""
         self._post(contract_amount="0")
-        self.assertFalse(m.Project.objects.exists())
+        p = m.Project.objects.get(name="随量项目")
+        self.assertEqual(p.billing_mode, "usage")
+        self.assertEqual(p.contract_amount, D("0"))
+        self._post(contract_amount="100000", name="随量项目二")
+        p2 = m.Project.objects.get(name="随量项目二")
+        self.assertEqual(p2.contract_amount, D("0"))
 
     def test_missing_cap_field_keeps_existing_cap(self):
         """老页面/脚本提交不带额度字段时，不能悄悄把额度清零。"""
@@ -196,14 +202,13 @@ class UsageProjectFormTest(TestCase):
         self.assertTrue(form.is_valid(), form.errors)
         self.assertEqual(form.save().contribution_priority_amount, D("0"))
 
-    def test_received_total_still_capped_by_contract(self):
-        """随量项目的到账合计仍不能超过合同额（预估上限）。"""
-        p = m.Project.objects.create(code="U004", name="随量项目", rule=self.dev, contract_amount=D("1000"),
+    def test_usage_project_has_no_received_cap(self):
+        """随量计量项目按业务流水计费，没有合同额上限：到账合计超过任何金额都允许（固定合同才有上限）。"""
+        p = m.Project.objects.create(code="U004", name="随量项目", rule=self.dev, contract_amount=D("0"),
                                      billing_mode="usage")
         s = m.PaymentStage.objects.create(project=p, seq=1, planned_amount=D("500"))
         form = f.PaymentForm({"stage": s.pk, "received_amount": "1200", "received_date": "2026-03-01"}, project=p)
-        self.assertFalse(form.is_valid())
-        self.assertIn("超过合同额", str(form.errors))
+        self.assertTrue(form.is_valid(), form.errors)
 
     def _usage_form(self, **over):
         data = {"code": "U005", "name": "随量项目", "rule": self.dev.pk, "contract_amount": "100000",

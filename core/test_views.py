@@ -46,11 +46,13 @@ class ViewTest(TestCase):
     def test_login_required(self):
         r = self.client.get(reverse("project_list"))
         self.assertRedirects(r, reverse("login") + "?next=" + reverse("project_list"))
+        r = self.client.get(reverse("payment_list"))
+        self.assertRedirects(r, reverse("login") + "?next=" + reverse("payment_list"))
 
     def test_gp_can_edit_business_but_not_settings(self):
         """GP（甲）可编辑业务数据，基础设置仍仅管理员。"""
         self.client.force_login(self.viewer)
-        for name in ("home", "project_list", "partner_list", "rule_list", "expense_list", "company_list"):
+        for name in ("my_account", "project_list", "partner_list", "rule_list", "expense_list", "company_list"):
             self.assertEqual(self.client.get(reverse(name)).status_code, 200, name)
         self.assertEqual(self.client.get(reverse("settings")).status_code, 403)
         self.assertNotEqual(self.client.post(reverse("project_list"), {"action": "save"}).status_code, 403)
@@ -59,14 +61,19 @@ class ViewTest(TestCase):
         self.assertEqual(self.client.post(reverse("rule_list"), {"action": "save"}).status_code, 403)
 
     def test_lp_can_read_not_edit(self):
-        """LP（乙）可看全部，业务数据只读。"""
+        """LP 只读：固定查询页可读，管理页不开放。"""
         self.client.force_login(self.lp_user)
-        for name in ("home", "project_list", "partner_list", "rule_list", "expense_list", "company_list"):
+        # 页面固定：只读查询页对 LP 开放，且不接受任何写操作
+        for name in ("project_view", "payment_view", "settlement_view", "company_view"):
             self.assertEqual(self.client.get(reverse(name)).status_code, 200, name)
-        self.assertEqual(self.client.get(reverse("settings")).status_code, 403)
+            self.assertEqual(self.client.post(reverse(name), {"action": "save"}).status_code, 403, name)
+        # 管理页是固定可编辑页：LP 无入口，直接访问 403
+        for name in ("project_list", "payment_list", "settlements", "company_list"):
+            self.assertEqual(self.client.get(reverse(name)).status_code, 403, name)
         self.assertEqual(self.client.post(reverse("project_list"), {"action": "save"}).status_code, 403)
+        # 基础设置仍仅管理员
+        self.assertEqual(self.client.get(reverse("settings")).status_code, 403)
         self.assertEqual(self.client.post(reverse("partner_list"), {"action": "save", "name": "x"}).status_code, 403)
-        self.assertEqual(self.client.post(reverse("expense_list"), {"action": "save"}).status_code, 403)
 
     def test_gl_pages_render(self):
         sample.load()
@@ -177,7 +184,8 @@ class ViewTest(TestCase):
         self.client.force_login(self.gl)
         prj = Project.objects.get(code="P001")
         r = self.client.get(reverse("project_list"))
-        self.assertContains(r, "新建项目")
+        self.assertContains(r, "新建固定项目")
+        self.assertContains(r, "新建随量项目")
         for panel in ("new", f"edit&amp;pk={prj.pk}", f"members&amp;pk={prj.pk}",
                       f"detail&amp;pk={prj.pk}", f"delete&amp;pk={prj.pk}"):
             self.assertContains(r, f"panel={panel}")
@@ -186,43 +194,158 @@ class ViewTest(TestCase):
         self.assertContains(r, "2026-01-15")   # 从表：到账日期
 
     def test_project_focus_panels_only_show_current_project(self):
-        """新建/详情/编辑面板聚焦当前项目：不再渲染项目列表和其他项目的阶段弹窗。"""
+        """详情/编辑弹窗只聚焦当前项目；列表作为弹窗底图始终完整渲染。"""
         sample.load()
         self.client.force_login(self.gl)
         p1 = Project.objects.get(code="P001")
         p2 = Project.objects.get(code="P002")
-        for panel, heading in (("detail", f"项目详情：{p1.code}"),
-                               ("edit", f"编辑项目：{p1.code}")):
+        for panel, heading, other_heading in (
+            ("detail", f"项目详情：{p1.code}", f"项目详情：{p2.code}"),
+            ("edit", f"编辑项目：{p1.code}", f"编辑项目：{p2.code}"),
+        ):
             r = self.client.get(reverse("project_list"), {"panel": panel, "pk": p1.pk})
             self.assertEqual(r.status_code, 200)
-            self.assertContains(r, heading)
-            self.assertNotContains(r, p2.code)            # 其他项目编号
-            self.assertNotContains(r, "<th>项目编号</th>")  # 主表表头（编辑表单里也有“项目编号”标签，不能用纯文本判断）
-            self.assertNotContains(r, f'id="stages-{p2.pk}"')  # 其他项目的阶段弹窗
+            self.assertContains(r, heading)               # 面板聚焦当前项目
+            self.assertNotContains(r, other_heading)      # 不会误开其他项目的同款面板
+            self.assertContains(r, p2.code)               # 弹窗浮层：列表仍完整渲染
+            self.assertContains(r, "<th>项目编号</th>")
         r = self.client.get(reverse("project_list"), {"panel": "new"})
         self.assertEqual(r.status_code, 200)
-        self.assertContains(r, "新建项目")
-        self.assertNotContains(r, p2.code)            # 其他项目编号（提示语里的“P001 起顺延”是编号规则说明，不是项目数据）
-        self.assertNotContains(r, p1.name)
-        self.assertNotContains(r, p2.name)
-        self.assertNotContains(r, "<th>项目编号</th>")
-        self.assertNotContains(r, f'id="stages-{p1.pk}"')
-        self.assertNotContains(r, f'id="stages-{p2.pk}"')
-        # 关闭面板后，列表页仍展示全部项目
+        self.assertContains(r, "新建项目：选择合同类型")
+        self.assertContains(r, p1.code)                   # 列表作为底图始终渲染
+        self.assertContains(r, p2.code)
+        # 关闭面板后，列表页正常展示全部项目
         r = self.client.get(reverse("project_list"))
         self.assertContains(r, p2.code)
         self.assertContains(r, "<th>项目编号</th>")
 
-    def test_readonly_project_list_has_no_edit_panels(self):
+    def test_readonly_project_view_has_no_edit_panels(self):
+        """项目查询是固定只读页：GP/LP 看到的都是同一份只读内容，没有任何编辑入口。"""
+        sample.load()
+        prj = Project.objects.get(code="P001")
+        for user in (self.viewer, self.lp_user):  # GP 与 LP 同页同内容
+            self.client.force_login(user)
+            r = self.client.get(reverse("project_view"))
+            self.assertEqual(r.status_code, 200)
+            self.assertContains(r, "首付款")
+            self.assertContains(r, "项目查询")
+            self.assertContains(r, "累计回款")
+            self.assertNotContains(r, '<th class="num">合同额</th>')
+            self.assertNotContains(r, '<th class="num">居间费</th>')
+            self.assertContains(r, f'data-bs-target="#detail-{prj.pk}"')
+            self.assertContains(r, f"项目详情：{prj.code} {prj.name}")
+            for panel in ("new", f"edit&amp;pk={prj.pk}", f"members&amp;pk={prj.pk}",
+                          f"delete&amp;pk={prj.pk}", f"detail&amp;pk={prj.pk}", f"payment&amp;pk={prj.pk}"):
+                self.assertNotContains(r, f"panel={panel}")
+
+    def test_payment_list_is_separate_from_project_management(self):
+        """回款管理是标准回款记录管理页（增删改查）；项目管理不再提供回款入口。"""
+        sample.load()
+        self.client.force_login(self.gl)
+        prj = Project.objects.get(code="P001")
+        r = self.client.get(reverse("payment_list"))
+        self.assertEqual(r.status_code, 200)
+        self.assertContains(r, "回款管理")
+        self.assertContains(r, "新增回款")
+        # 表格 = 回款记录：到账日期 / 项目编号 / 项目名称 / 项目类型 / 阶段 / 到账金额 / 操作（编辑、删除）
+        for k in ("到账日期", "项目编号", "项目名称", "项目类型", "阶段", "到账金额", "操作", "编辑", "删除"):
+            self.assertContains(r, k)
+        self.assertContains(r, prj.code)
+        self.assertContains(r, "panel=payment_new")
+        stage = m.PaymentStage.objects.filter(project=prj, received_date__isnull=False).first()
+        self.assertContains(r, f"panel=payment&amp;pk={prj.pk}&amp;stage={stage.pk}")
+        self.assertContains(r, 'name="action" value="payment_delete"')
+        self.assertNotContains(r, "新建项目")
+        self.assertNotContains(r, f"panel=members&amp;pk={prj.pk}")
+        self.assertNotContains(r, f"panel=delete&amp;pk={prj.pk}")
+        self.assertNotContains(r, f"panel=edit&amp;pk={prj.pk}")
+        # 删除回款记录：清空到账并冲回贡献收益（选未结算季度的记录）
+        prj_del = Project.objects.create(code="P930", name="删除回款项目", rule=self.dev, contract_amount=D("800"))
+        s_del = m.PaymentStage.objects.create(project=prj_del, seq=1, name="首付款", planned_amount=D("800"),
+                                              received_amount=D("800"), received_date=dt.date(2026, 8, 15))
+        r = self.client.post(reverse("payment_list"), {"action": "payment_delete", "stage": s_del.pk}, follow=True)
+        self.assertContains(r, "已删除")
+        s_del.refresh_from_db()
+        self.assertIsNone(s_del.received_date)
+        self.assertEqual(s_del.received_amount, D("0"))
+        r = self.client.get(reverse("project_list"))
+        self.assertContains(r, "新建固定项目")
+        self.assertContains(r, "新建随量项目")
+        self.assertNotContains(r, f"panel=payment&amp;pk={prj.pk}")
+
+    def test_payment_reminder_and_manual_new_payment(self):
+        """回款管理：行内回款按提示阶段直接登记（不选项目/阶段）；工具栏新增回款人工选项目与阶段。"""
+        self.client.force_login(self.gl)
+        prj = Project.objects.create(code="P920", name="回款测试项目", rule=self.dev, contract_amount=D("2000"))
+        m.PaymentStage.objects.create(project=prj, seq=1, name="首付款", planned_amount=D("1000"),
+                                      received_amount=D("1000"), received_date=dt.date(2026, 1, 5))
+        s2 = m.PaymentStage.objects.create(project=prj, seq=2, name="尾款", planned_amount=D("1000"),
+                                           planned_date=dt.date(2026, 8, 1))
+        # 行内回款：自动绑定下一未到账阶段（第2期 尾款），无需录入项目和阶段
+        r = self.client.get(reverse("payment_list"), {"panel": "payment", "pk": prj.pk})
+        self.assertEqual(r.status_code, 200)
+        self.assertContains(r, "按回款提示登记")
+        self.assertContains(r, "第2期 尾款")
+        self.assertContains(r, f'value="{s2.pk}"')   # 阶段以隐藏字段提交
+        r = self.client.post(reverse("payment_list"), {"action": "payment", "pk": prj.pk, "stage": s2.pk,
+                                                       "received_amount": "1000", "received_date": "2026-08-15"})
+        self.assertRedirects(r, reverse("payment_list"))
+        s2.refresh_from_db()
+        self.assertEqual((s2.received_amount, s2.received_date), (D("1000"), dt.date(2026, 8, 15)))
+        # 工具栏新增回款：人工录入项目与阶段
+        r = self.client.get(reverse("payment_list"), {"panel": "payment_new"})
+        self.assertEqual(r.status_code, 200)
+        self.assertContains(r, 'name="project"')
+        self.assertContains(r, 'name="period_key"')
+        self.assertContains(r, "pay-projects")
+        prj2 = Project.objects.create(code="P921", name="人工回款项目", rule=self.dev, contract_amount=D("500"))
+        t1 = m.PaymentStage.objects.create(project=prj2, seq=1, planned_amount=D("500"))
+        r = self.client.post(reverse("payment_list"), {"action": "payment_new", "project": prj.pk, "stage": t1.pk,
+                                                       "received_amount": "100", "received_date": "2026-08-15"})
+        self.assertContains(r, "付款阶段不属于所选项目")
+        r = self.client.post(reverse("payment_list"), {"action": "payment_new", "project": prj2.pk, "stage": t1.pk,
+                                                       "received_amount": "300", "received_date": "2026-08-15"})
+        self.assertRedirects(r, reverse("payment_list"))
+        t1.refresh_from_db()
+        self.assertEqual(t1.received_amount, D("300"))
+        # 随量合同随量回款：选项目 + 填计量期间；期间无阶段时按本次金额新建回款阶段
+        prj_usage = Project.objects.create(code="P922", name="随量回款项目", rule=self.dev,
+                                           contract_amount=D("0"), billing_mode=m.Project.BillingMode.USAGE,
+                                           usage_cycle=m.Project.UsageCycle.MONTH)
+        r = self.client.post(reverse("payment_list"), {"action": "payment_new", "project": prj_usage.pk,
+                                                       "period_key": "", "received_amount": "100",
+                                                       "received_date": "2026-08-15"})
+        self.assertContains(r, "随量合同请填写计量期间")
+        r = self.client.post(reverse("payment_list"), {"action": "payment_new", "project": prj_usage.pk,
+                                                       "period_key": "2026-08", "received_amount": "200",
+                                                       "received_date": "2026-08-15"})
+        self.assertRedirects(r, reverse("payment_list"))
+        us = prj_usage.stages.get(period_key="2026-08")
+        self.assertEqual((us.received_amount, us.received_date), (D("200"), dt.date(2026, 8, 15)))
+        self.assertEqual(us.planned_amount, D("200"))
+
+    def test_readonly_payment_view_records_query(self):
+        """回款查询是固定只读的回款记录查询页：每笔到账一行，不接受任何写操作。"""
         sample.load()
         self.client.force_login(self.lp_user)
         prj = Project.objects.get(code="P001")
-        r = self.client.get(reverse("project_list"))
-        self.assertContains(r, "首付款")
-        for panel in ("new", f"edit&amp;pk={prj.pk}", f"members&amp;pk={prj.pk}", f"delete&amp;pk={prj.pk}"):
-            self.assertNotContains(r, f"panel={panel}")
-        self.assertContains(r, f"panel=detail&amp;pk={prj.pk}")
+        r = self.client.get(reverse("payment_view"))
+        self.assertEqual(r.status_code, 200)
+        self.assertContains(r, "回款查询")
+        for k in ("到账日期", "项目名称", "项目类型", "阶段", "到账金额"):
+            self.assertContains(r, k)
+        self.assertNotContains(r, "<th>项目编号</th>")
+        self.assertContains(r, prj.code)
+        self.assertContains(r, "2026-01-15")
+        self.assertContains(r, f'data-bs-target="#detail-{prj.pk}"')
+        self.assertContains(r, f"项目详情：{prj.code} {prj.name}")
         self.assertNotContains(r, f"panel=payment&amp;pk={prj.pk}")
+        # 筛选条件：项目关键字 / 项目类型 / 到账日期区间
+        r = self.client.get(reverse("payment_view"), {"q": "不存在的项目"})
+        self.assertContains(r, "所选条件下没有回款记录")
+        r = self.client.get(reverse("payment_view"), {"billing": "usage"})
+        self.assertEqual(r.status_code, 200)
+        self.assertEqual(self.client.post(reverse("payment_view"), {"action": "payment", "pk": prj.pk}).status_code, 403)
 
     def test_project_list_type_filter_and_left_toolbar(self):
         self.client.force_login(self.gl)
@@ -234,7 +357,7 @@ class ViewTest(TestCase):
         r = self.client.get(reverse("project_list"), {"rule": str(other.pk)})
         self.assertContains(r, second.code)
         self.assertNotContains(r, first.code)
-        self.assertContains(r, "全部业务类型")
+        self.assertContains(r, "全部分配规则")
         self.assertNotContains(r, "gap-2 ms-auto filter-bar")
 
     def test_quick_payment_records_received_and_posts(self):
@@ -244,15 +367,15 @@ class ViewTest(TestCase):
         prj = Project.objects.get()
         add_member(self.client, prj, sales, self.p)
         stage = prj.stages.get()
-        r = self.client.get(reverse("project_list"), {"panel": "payment", "pk": prj.pk})
+        r = self.client.get(reverse("payment_list"), {"panel": "payment", "pk": prj.pk})
         self.assertEqual(r.status_code, 200)
         self.assertContains(r, "登记回款")
-        self.assertContains(r, f"panel=payment&amp;pk={prj.pk}")
-        r = self.client.post(reverse("project_list"), {
+        self.assertContains(r, "按回款提示登记")
+        r = self.client.post(reverse("payment_list"), {
             "action": "payment", "pk": prj.pk, "stage": stage.pk,
             "received_amount": "50000", "received_date": "2026-01-10",
         })
-        self.assertRedirects(r, reverse("project_list"))
+        self.assertRedirects(r, reverse("payment_list"))
         stage.refresh_from_db()
         self.assertEqual(stage.received_amount, D("50000"))
         self.assertEqual(stage.received_date, dt.date(2026, 1, 10))
@@ -265,11 +388,11 @@ class ViewTest(TestCase):
             self.dev, [("60000", "0", ""), ("40000", "0", "")]))
         prj = Project.objects.get()
         first, second = prj.stages.order_by("seq")
-        self.client.post(reverse("project_list"), {
+        self.client.post(reverse("payment_list"), {
             "action": "payment", "pk": prj.pk, "stage": first.pk,
             "received_amount": "60000", "received_date": "2026-01-10",
         })
-        r = self.client.post(reverse("project_list"), {
+        r = self.client.post(reverse("payment_list"), {
             "action": "payment", "pk": prj.pk, "stage": second.pk,
             "received_amount": "50000", "received_date": "2026-02-10",
         })
@@ -295,6 +418,37 @@ class ViewTest(TestCase):
         for i, r in enumerate(roles):
             data.update({f"roles-{i}-id": r.pk, f"roles-{i}-name": r.name, f"roles-{i}-ratio": "0.3"})
         self.assertContains(self.client.post(reverse("rule_list"), data), "应等于 1")
+
+    def test_expense_social_accrual(self):
+        """固定费用页可计提社保：生成当月两条系统费用；已结算季度拒绝；非法月份报错。"""
+        self.client.force_login(self.gl)
+        r = self.client.post(reverse("expense_list"), {"action": "social", "month": "2026-12"})
+        self.assertEqual(r.status_code, 302)
+        self.assertEqual(m.FixedExpense.objects.filter(auto=True, date=dt.date(2026, 12, 1)).count(), 2)
+        st = m.DividendSettlement.objects.create(year=2026, quarter=4, pool=D("0"), expenses=D("0"),
+                                                 result=D("0"), retained=D("0"), distributed=D("0"))
+        r = self.client.post(reverse("expense_list"), {"action": "social", "month": "2026-12"}, follow=True)
+        self.assertContains(r, "已分红结算")
+        self.assertEqual(m.FixedExpense.objects.filter(auto=True, date=dt.date(2026, 12, 1)).count(), 2)
+        r = self.client.post(reverse("expense_list"), {"action": "social", "month": "abc"}, follow=True)
+        self.assertContains(r, "计提月份不正确")
+        self.client.force_login(self.lp_user)
+        self.assertEqual(self.client.post(reverse("expense_list"), {"action": "social", "month": "2026-12"}).status_code, 403)
+
+    def test_rule_hint_only_inside_edit_panel(self):
+        """说明栏从页顶下移到编辑/新增面板内（只在编辑时提醒），保存时弹确认提醒。"""
+        self.client.force_login(self.gl)
+        hint = "修改规则后，已过账的项目在下次保存时按新规则重算并追加差额"
+        r = self.client.get(reverse("rule_list"))
+        self.assertEqual(r.status_code, 200)
+        self.assertNotContains(r, hint)
+        r = self.client.get(reverse("rule_list"), {"panel": "edit", "pk": self.dev.pk})
+        self.assertEqual(r.status_code, 200)
+        self.assertContains(r, hint)
+        self.assertContains(r, "确定保存吗")
+        r = self.client.get(reverse("rule_list"), {"panel": "new"})
+        self.assertEqual(r.status_code, 200)
+        self.assertContains(r, hint)
 
     def test_company_entry_and_settings(self):
         self.client.force_login(self.gl)
@@ -358,8 +512,8 @@ class ViewTest(TestCase):
         sample.load()  # 2026Q1、Q2 已结算，Q3 未结算
         self.client.force_login(self.gl)
         r = self.client.get(reverse("settlements"), {"year": 2026, "quarter": 3, "preview": 1})
-        self.assertContains(r, "确认结算")
-        self.assertContains(r, "confirm(")
+        self.assertContains(r, "确认分红")
+        self.assertContains(r, "settle-modal")
 
     def test_rule_delete_blocked_when_used(self):
         self.client.force_login(self.gl)
@@ -373,16 +527,16 @@ class ViewTest(TestCase):
     # ---------------------------------------------------------------- P2 修复的回归测试
 
     def test_gp_sees_settle_and_project_status_controls(self):
-        """GP 可编辑业务数据：季度结算和项目状态操作的按钮要对 GP 显示。"""
+        """GP 可编辑业务数据：股东分红和项目状态操作的按钮要对 GP 显示。"""
         self.client.force_login(self.viewer)
         y, q = dt.date.today().year, (dt.date.today().month - 1) // 3 + 1
         y, q = (y, q - 1) if q > 1 else (y - 1, 4)
         r = self.client.get(reverse("settlements"), {"year": y, "quarter": q, "preview": 1})
         self.assertEqual(r.context["preview"] is not None, True)
-        self.assertContains(r, "确认结算")
+        self.assertContains(r, "确认分红")
         prj = Project.objects.create(code="P9", name="项目", rule=self.dev, contract_amount=D("1000"))
         self.assertContains(self.client.get(reverse("project_list"), {"panel": "detail", "pk": prj.pk}), "归档")
-        self.assertNotContains(self.client.get(reverse("settlements")), "人员与账号")
+        self.assertNotContains(self.client.get(reverse("settlements")), "人员管理")
 
     def test_negative_and_out_of_range_values_are_rejected(self):
         self.client.force_login(self.gl)

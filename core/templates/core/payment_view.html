@@ -1,0 +1,69 @@
+{% extends "core/base.html" %}
+{% load ui %}
+{% block content %}
+<div class="card">
+  <div class="card-header">
+    <form method="get" class="d-flex flex-wrap gap-2 filter-bar flex-fill">
+      <span class="text-secondary align-self-center small">到账日期</span>
+      <input type="date" class="form-control form-control-sm" name="start" value="{{ start|date:'Y-m-d' }}" style="width:auto">
+      <span class="text-secondary align-self-center small">至</span>
+      <input type="date" class="form-control form-control-sm" name="end" value="{{ end|date:'Y-m-d' }}" style="width:auto">
+      {% for f in filters %}
+        {% if f.type == 'select' %}
+          <select name="{{ f.name }}" class="form-select form-select-sm" style="width:auto">
+            <option value="">全部{{ f.label }}</option>
+            {% for v, t in f.options %}<option value="{{ v }}" {% if v == f.value %}selected{% endif %}>{{ t }}</option>{% endfor %}
+          </select>
+        {% else %}
+          <div class="input-icon"><span class="input-icon-addon">{% icon 'search' 16 %}</span>
+            <input name="{{ f.name }}" class="form-control form-control-sm" value="{{ f.value }}" placeholder="{{ f.label }}"></div>
+        {% endif %}
+      {% endfor %}
+      <button class="btn btn-primary btn-sm">{% icon 'search' 16 %}查询</button>
+    </form>
+  </div>
+  <div class="table-responsive">
+  <table class="table table-vcenter card-table">
+    <thead><tr>
+      <th>到账日期</th><th>项目名称</th><th>项目类型</th><th>阶段</th><th class="num">到账金额</th>
+    </tr></thead>
+    <tbody>
+    {% for r in rows %}{% with s=r.stage p=r.project %}
+      <tr>
+        <td class="text-nowrap">{{ s.received_date|date:"Y-m-d" }}</td>
+        <td><a href="#" data-bs-toggle="modal" data-bs-target="#detail-{{ p.pk }}" title="点击查看项目详情"><b>{{ p.code }}</b> {{ p.name }}</a></td>
+        <td>{% if p.billing_mode == 'usage' %}<span class="badge bg-azure-lt">随量·{{ p.get_usage_cycle_display }}</span>{% else %}<span class="badge bg-green-lt">固定合同</span>{% endif %}</td>
+        <td class="text-nowrap">第{{ s.seq }}期{% if s.name %} {{ s.name }}{% endif %}</td>
+        <td class="num"><span class="amt-pos">+{{ s.received_amount|amount }}</span></td>
+      </tr>
+    {% endwith %}{% empty %}
+      <tr><td colspan="5" class="empty">所选条件下没有回款记录</td></tr>
+    {% endfor %}
+    </tbody>
+    <tfoot>
+      <tr class="total-row"><td colspan="4">合计（共 {{ count }} 笔）</td><td class="num">{{ total|money }}</td></tr>
+    </tfoot>
+  </table>
+  </div>
+</div>
+
+{% for d in details %}{% with p=d.project %}
+<div class="modal modal-blur fade" id="detail-{{ p.pk }}" tabindex="-1" aria-hidden="true">
+  <div class="modal-dialog modal-xl modal-dialog-centered modal-dialog-scrollable" role="document">
+    <div class="card">
+      <div class="modal-header">
+        <h5 class="modal-title">项目详情：{{ p.code }} {{ p.name }}</h5>
+        <div class="text-secondary small ms-2">{{ p.rule }} · {{ p.get_status_display }}</div>
+        <button type="button" class="btn-close" data-bs-dismiss="modal" aria-label="关闭"></button>
+      </div>
+      <div class="modal-body">
+        {% include "core/_project_detail.html" with detail_uid=p.pk project=d.project report=d.detail.report received=d.detail.received pending=d.detail.pending can_edit=False can_manage=False priority_cap=d.detail.priority_cap priority_used=d.detail.priority_used priority_left=d.detail.priority_left pending_claim_total=d.detail.pending_claim_total pending_claims=d.detail.pending_claims assignment_rows=d.detail.assignment_rows salaries=d.detail.salaries progress=d.detail.progress any_locked=d.detail.any_locked sync_logs=d.detail.sync_logs payments=d.detail.payments rule_roles=d.detail.rule_roles rule_members=d.detail.rule_members salary_total=d.detail.salary_total base_factor=d.detail.base_factor %}
+      </div>
+      <div class="modal-footer">
+        <button type="button" class="btn" data-bs-dismiss="modal">关闭</button>
+      </div>
+    </div>
+  </div>
+</div>
+{% endwith %}{% endfor %}
+{% endblock %}

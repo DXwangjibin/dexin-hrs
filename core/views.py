@@ -19,13 +19,13 @@ from django.shortcuts import get_object_or_404, redirect, render
 from django.urls import reverse
 from django.utils.http import url_has_allowed_host_and_scheme
 from django.views import View
-from django.views.generic import TemplateView
 
 from . import forms as f
 from . import models as m
 from . import services as svc
 from . import usage_sync
-from .access import OWN, can_edit, is_gl, person_of, scope
+from .access import (EditPageGuard, MENU_GROUPS, OWN, allowed_menus, can_edit, default_menus, first_allowed_menu,
+                     is_gl, person_of, role_of, scope)
 from .templatetags.ui import pct
 
 
@@ -53,13 +53,13 @@ def _int(v, default=None):
 
 
 def _require_gl(request):
-    """基础设置（人员与账号、分配规则、系统参数）仅 admin 可改。"""
+    """基础设置（人员管理、分配规则、系统参数）仅 admin 可改。"""
     if not is_gl(request.user):
         raise PermissionDenied
 
 
 def _require_edit(request):
-    """业务数据（项目与回款、固定费用、月度结算、季度分红、账户）：admin 或 GP 可改。"""
+    """业务数据（项目管理、回款管理、固定费用、月度结算、季度分红、账户）：admin 或 GP 可改。"""
     if not can_edit(request.user):
         raise PermissionDenied
 
@@ -92,6 +92,31 @@ def project_detail_ctx(request, project):
         d = row["stage"].received_date
         row["locked"] = bool(d and (d.year, (d.month - 1) // 3 + 1) in settled)
     cap = project.contribution_priority_amount or Decimal(0)
+    salaries = list(project.salaries.all())
+    salary_total = sum((s.amount for s in salaries), Decimal(0))
+    confirmed = list(project.assignments.filter(status=S.CONFIRMED).select_related("role", "partner").order_by("id"))
+    pending_list = list(project.assignments.filter(status=S.PENDING).select_related("role", "partner"))
+    share_map = {x["assignment"].pk: x for x in svc.assignment_shares(project)}
+    rule_roles, rule_members = [], []
+    for role in project.rule.roles.all().order_by("id"):
+        members = [a for a in confirmed if a.role_id == role.id]
+        used = sum((a.percent for a in members), Decimal(0))
+        rows = []
+        for a in members:
+            sh = share_map.get(a.pk, {})
+            weight = (a.percent / used) if used else Decimal(0)
+            row = {"assignment": a, "weight": weight,
+                   "amount": sh.get("amount", Decimal(0)), "ratio": sh.get("ratio", Decimal(0))}
+            rows.append(row)
+            rule_members.append({"partner": a.partner, "role": role, "percent": a.percent, "weight": weight,
+                                 "role_ratio": role.ratio, "ratio": row["ratio"], "amount": row["amount"]})
+        rule_roles.append({"role": role, "members": rows, "used": used,
+                           "unassigned": max(Decimal(0), Decimal(1) - used),
+                           "pending_count": sum(1 for x in pending_list if x.role_id == role.id)})
+    if project.billing_mode == m.Project.BillingMode.USAGE:
+        base_factor = Decimal(1)
+    else:
+        base_factor = (project.base_amount / project.contract_amount) if project.contract_amount else Decimal(0)
     return {
         "project": project, "report": report, "received": received,
         "pending": project.contract_amount - received,
@@ -102,57 +127,17 @@ def project_detail_ctx(request, project):
         "pending_claim_total": sum((r["breakdown"].pending_claim for r in report["stages"]), Decimal(0)),
         # 项目分工按分配规则算出的真实占比（占分配基数），不再显示容易误解的“角色内占比”
         "assignment_rows": svc.assignment_shares(project),
-        "assignments": project.assignments.filter(status=S.CONFIRMED).select_related("role", "partner"),
-        "pending_claims": project.assignments.filter(status=S.PENDING).select_related("role", "partner"),
+        "assignments": confirmed,
+        "pending_claims": pending_list,
         "progress": list(project.progress.all()[:50]),
+        "payments": list(project.stages.exclude(received_date=None).order_by("-received_date", "-seq")),
         "roles": project.rule.roles.all(),
-        "salaries": project.salaries.all(),
+        "salaries": salaries, "salary_total": salary_total, "base_factor": base_factor,
+        "rule_roles": rule_roles, "rule_members": rule_members,
         "sync_logs": list(project.usage_sync_logs.all()[:10]),
         "can_manage": bool(can_edit(request.user) or (me and project.initiator_id == me.id)),
         "any_locked": any(r["locked"] for r in report["stages"]),
     }
-
-
-# ---------------------------------------------------------------- 收益看板
-
-
-class Home(LoginRequiredMixin, TemplateView):
-    """收益看板：全员收益排行、本季分红预估、余额与回款，只读汇总。"""
-
-    template_name = "core/home.html"
-
-    def get_context_data(self, **kw):
-        ctx = super().get_context_data(**kw)
-        received = m.PaymentStage.objects.exclude(received_date=None).aggregate(s=Sum("received_amount"))["s"] or 0
-        contract = m.Project.objects.aggregate(s=Sum("contract_amount"))["s"] or 0
-        today = dt.date.today()
-        year, quarter = today.year, (today.month - 1) // 3 + 1
-        people = list(m.Partner.objects.filter(active=True).order_by("id"))
-        balances = [(p, svc.balance(p)) for p in people]
-        max_abs = max([abs(b) for _, b in balances] or [0]) or 1
-        projects = (m.Project.objects.select_related("rule")
-                    .annotate(got=Sum("stages__received_amount", filter=Q(stages__received_date__isnull=False)))
-                    .order_by("-id")[:8])
-        ctx.update(
-            partners=len(people),
-            projects=m.Project.objects.count(),
-            received=received,
-            contract_total=contract,
-            pending=contract - received,
-            company_balance=svc.company_balance(),
-            year=year, quarter=quarter,
-            q=svc.preview_quarter(year, quarter),
-            balances=[{"partner": p, "balance": b, "bar": int(abs(b) * 100 / max_abs)} for p, b in balances],
-            balance_total=sum((b for _, b in balances), Decimal(0)),
-            project_rows=projects,
-            upcoming=m.PaymentStage.objects.filter(received_date=None).select_related("project")
-                     .order_by("planned_date", "id")[:6],
-            settlements=m.DividendSettlement.objects.filter(reversed=False).order_by("-year", "-quarter")[:4],
-            ranking=svc.income_ranking(dt.date(year, 1, 1), dt.date(year, 12, 31)),
-            smtp_missing=is_gl(self.request.user) and not mailer_ok(),
-            no_email=m.Partner.objects.filter(active=True, email="").count(),
-        )
-        return ctx
 
 
 # ---------------------------------------------------------------- 人员管理
@@ -274,7 +259,7 @@ class PartnerPage(LoginRequiredMixin, View):
         if panel and form is None:
             form = f.PartnerForm(instance=obj)
         return render(request, self.template_name, {
-            "title": "人员与账号", "rows": self._rows(request), "panel": panel, "object": obj,
+            "title": "人员管理", "rows": self._rows(request), "panel": panel, "object": obj,
             "form": form, "account_panel": account_panel,
             "filters": [
                 {"name": "identity", "label": "身份", "type": "select", "value": request.GET.get("identity", ""),
@@ -299,6 +284,21 @@ class ExpensePage(LoginRequiredMixin, View):
     def post(self, request):
         _require_edit(request)
         action = request.POST.get("action") or "save"
+        if action == "social":
+            # 计提社保：按月在册参保人员自动生成公司列支的社保公积金费用（原“月度结算”功能）
+            raw = (request.POST.get("month") or "").strip()
+            try:
+                year, month = int(raw[:4]), int(raw[5:7])
+                dt.date(year, month, 1)
+            except (ValueError, IndexError):
+                messages.error(request, "计提月份不正确")
+                return redirect("expense_list")
+            if svc.quarter_settled(dt.date(year, month, 1)):
+                messages.error(request, f"{year}年{month}月所在季度已分红结算，不能再计提，需先冲正该季度")
+                return redirect("expense_list")
+            svc.post_monthly_social(year, month)
+            messages.success(request, f"已预提 {year}年{month}月社保公积金")
+            return redirect("expense_list")
         pk = request.POST.get("pk") or ""
         obj = get_object_or_404(m.FixedExpense, pk=pk) if pk.isdigit() else None
         if action == "delete":
@@ -378,7 +378,7 @@ class ExpensePage(LoginRequiredMixin, View):
 
 
 class RulePage(LoginRequiredMixin, View):
-    """分配规则：列表 + 内联的主从表编辑面板（业务类型 + 贡献人角色），删除在页内确认。"""
+    """分配规则：列表 + 内联的主从表编辑面板（分配规则 + 贡献人角色），删除在页内确认。"""
 
     template_name = "core/rule_list.html"
 
@@ -392,13 +392,13 @@ class RulePage(LoginRequiredMixin, View):
         obj = get_object_or_404(m.Rule, pk=pk) if pk.isdigit() else None
         if action == "delete":
             if obj is None:
-                messages.error(request, "要删除的业务类型不存在")
+                messages.error(request, "要删除的分配规则不存在")
             elif m.Project.objects.filter(rule=obj).exists():
-                messages.error(request, f"业务类型“{obj}”已被项目使用，不能删除")
+                messages.error(request, f"分配规则“{obj}”已被项目使用，不能删除")
                 return redirect(f"{reverse('rule_list')}?panel=edit&pk={obj.pk}")
             else:
                 obj.delete()
-                messages.success(request, "已删除业务类型")
+                messages.success(request, "已删除分配规则")
             return redirect("rule_list")
         form = f.RuleForm(request.POST, instance=obj)
         fs = f.RoleFormSet(request.POST, instance=obj or m.Rule(), prefix="roles")
@@ -430,14 +430,19 @@ class RulePage(LoginRequiredMixin, View):
         if panel and form is None:
             form = f.RuleForm(instance=obj)
             formsets = [("贡献人角色", f.RoleFormSet(instance=obj or m.Rule(), prefix="roles"))]
+        q = (request.GET.get("q") or "").strip()
+        qs = m.Rule.objects.prefetch_related("roles")
+        if q:
+            qs = qs.filter(name__icontains=q)
         rows = []
-        for r in m.Rule.objects.prefetch_related("roles"):
+        for r in qs:
             r.roles_text = "，".join(f"{x.name} {pct(x.ratio)}" + ("（含工资）" if x.includes_salary else "")
                                     for x in r.roles.all())
             rows.append(r)
         return render(request, self.template_name, {
             "title": "分配规则", "rows": rows, "panel": panel, "object": obj, "form": form,
-            "formsets": formsets or [],
+            "formsets": formsets or [], "q": q,
+            "filters": [{"name": "q", "label": "规则名称", "type": "text", "value": q}],
             "hint": "修改规则后，已过账的项目在下次保存时按新规则重算并追加差额。"
                     "股东比例 + 各角色比例合计应等于 1（比例填小数，0.1 表示 10%）。",
         })
@@ -446,24 +451,45 @@ class RulePage(LoginRequiredMixin, View):
 # ---------------------------------------------------------------- 项目管理
 
 
-class ProjectPage(LoginRequiredMixin, View):
-    """项目管理：列表（含付款阶段从表）+ 内联的新建/编辑、成员、详情、删除面板。"""
+class ProjectPage(LoginRequiredMixin, EditPageGuard, View):
+    """项目管理（管理页）：固定可编辑，仅 admin/GP 可进入。
+
+    页面内容由类属性固定，不随访问者角色变形。只读查询页（ProjectViewPage）
+    复用同一套渲染与动作，只关掉写操作并改用只读模板。
+    """
 
     template_name = "core/project_list.html"
+    list_url_name = "project_list"
+    title = "项目管理"
+    readonly = False
+    allowed_panels = ("new", "new_fixed", "new_usage", "edit", "members", "detail", "delete", "payment")
 
     def get(self, request):
         return self._render(request)
 
+    def _row_extra(self, request, project, stages):
+        """子类可覆盖：为列表行追加补充字段（默认无）。"""
+        return {}
+
+    @staticmethod
+    def _reminder_stage(project):
+        """回款提示阶段：下一未到账阶段（有计划日期优先，按日期、序号排序）。"""
+        unpaid = [s for s in project.stages.all() if not s.received_date]
+        return min(unpaid, key=lambda s: (s.planned_date is None, s.planned_date or dt.date.max, s.seq),
+                   default=None)
+
     def post(self, request):
         _require_edit(request)
         action = request.POST.get("action") or "save"
+        if action == "payment_new":
+            return self._payment_new(request)
         pk = request.POST.get("pk") or ""
         obj = get_object_or_404(m.Project.objects.select_related("rule"), pk=pk) if pk.isdigit() else None
         if action == "save":
             return self._save(request, obj)
         if obj is None:
             messages.error(request, "请先选择要操作的项目")
-            return redirect("project_list")
+            return redirect(self.list_url_name)
         if action == "payment":
             return self._payment(request, obj)
         if action == "sync":
@@ -474,25 +500,37 @@ class ProjectPage(LoginRequiredMixin, View):
             else:
                 obj.delete()
                 messages.success(request, "已删除项目")
-            return redirect("project_list")
+            return redirect(self.list_url_name)
         return self._members(request, obj, action)
 
     def _save(self, request, obj):
-        form = f.ProjectForm(request.POST, instance=obj)
-        fs = f.StageFormSet(request.POST, instance=obj or m.Project(), prefix="stages")
+        # 按合同类型路由到各自的表单：提交带 mode（新面板），老提交按项目或 billing_mode 兜底
+        mode = (request.POST.get("mode") or "").strip()
+        if mode not in dict(m.Project.BillingMode.choices):
+            mode = obj.billing_mode if obj else (request.POST.get("billing_mode") or m.Project.BillingMode.FIXED)
+        form = (f.UsageProjectForm if mode == m.Project.BillingMode.USAGE else f.FixedProjectForm)(
+            request.POST, instance=obj)
+        fs = f.StageFormSet(request.POST, instance=obj or m.Project(), prefix="stages") \
+            if mode == m.Project.BillingMode.FIXED else None
         if form.is_valid():
             inst = form.save(commit=False)
-            fs.instance = inst
-            if fs.is_valid():
-                with transaction.atomic():
-                    inst.save()
-                    form.save_m2m()
+            inst.billing_mode = mode
+            if fs is not None:
+                fs.instance = inst
+                if not fs.is_valid():
+                    return self._render(request, form=form, formsets=[("付款阶段", fs)],
+                                        panel="edit" if obj else "new_fixed", obj=obj)
+            with transaction.atomic():
+                inst.save()
+                form.save_m2m()
+                if fs is not None:
                     fs.save()
-                    svc.repost_project(inst)
-                messages.success(request, "已保存")
-                return redirect("project_list")
-        return self._render(request, form=form, formsets=[("付款阶段", fs)],
-                            panel="edit" if obj else "new", obj=obj)
+                # 固定项目的合同额/居间费、随量项目的优先额度都会影响分配，统一重算
+                svc.repost_project(inst)
+            messages.success(request, "已保存")
+            return redirect(self.list_url_name)
+        return self._render(request, form=form, formsets=[("付款阶段", fs)] if fs is not None else [],
+                            panel="edit" if obj else f"new_{mode}", obj=obj)
 
     def _payment(self, request, project):
         form = f.PaymentForm(request.POST, project=project)
@@ -504,8 +542,21 @@ class ProjectPage(LoginRequiredMixin, View):
             messages.success(request,
                              f"已登记 {stage.project.code} 第{stage.seq}期回款 "
                              f"{form.cleaned_data['received_amount']:,.2f}，贡献收益已重算")
-            return redirect("project_list")
+            return redirect(self.list_url_name)
         return self._render(request, form=form, panel="payment", obj=project)
+
+    def _payment_new(self, request):
+        """工具栏“新增回款”：人工选项目与阶段后登记到账（用于系统没有提醒的回款）。"""
+        form = f.ProjectPaymentForm(request.POST)
+        if form.is_valid():
+            with transaction.atomic():
+                stage = form.save()
+                svc.repost_project(stage.project)
+            messages.success(request,
+                             f"已登记 {stage.project.code} 第{stage.seq}期回款 "
+                             f"{form.cleaned_data['received_amount']:,.2f}，贡献收益已重算")
+            return redirect(self.list_url_name)
+        return self._render(request, form=form, panel="payment_new")
 
     def _sync(self, request, project):
         """随量项目：立即向周边系统拉取某期间的应收款（只写计划付款金额）。"""
@@ -565,15 +616,12 @@ class ProjectPage(LoginRequiredMixin, View):
         return self._render(request, panel="members", obj=project)
 
     def _render(self, request, form=None, formsets=None, panel=None, obj=None, member_form=None):
-        gl = can_edit(request.user)
         panel = panel or request.GET.get("panel") or ""
         pk = request.GET.get("pk") or ""
-        if pk.isdigit() and obj is None and panel in ("edit", "members", "detail", "delete", "payment"):
+        if panel not in self.allowed_panels:
+            panel, obj = "", None
+        if pk.isdigit() and obj is None and panel and panel != "new":
             obj = get_object_or_404(m.Project.objects.select_related("rule"), pk=pk)
-        if panel in ("new", "edit", "members", "delete", "payment") and not gl:
-            panel, obj = "", None
-        if panel not in ("new", "edit", "members", "detail", "delete", "payment"):
-            panel, obj = "", None
         if panel == "new":
             obj = None
 
@@ -590,29 +638,49 @@ class ProjectPage(LoginRequiredMixin, View):
         rows = []
         for project in qs:
             stages = list(project.stages.all())
-            rows.append({
+            row = {
                 "project": project, "stages": stages,
                 "received": sum((s.received_amount for s in stages if s.received_date), Decimal(0)),
-            })
+            }
+            row.update(self._row_extra(request, project, stages))
+            rows.append(row)
 
-        ctx = {"title": "项目与回款" if gl else "项目一览", "rows": rows, "q": q, "panel": panel, "object": obj,
+        ctx = {"title": self.title, "readonly": self.readonly, "rows": rows, "q": q, "panel": panel, "object": obj,
                "filters": [
                    {"name": "q", "label": "项目编号或名称", "type": "text", "value": q},
-                   {"name": "rule", "label": "业务类型", "type": "select", "value": rule,
+                   {"name": "rule", "label": "分配规则", "type": "select", "value": rule,
                     "options": [(str(r.pk), r.name) for r in m.Rule.objects.order_by("name")]},
                    {"name": "billing", "label": "项目", "type": "select", "value": billing,
                     "options": [(m.Project.BillingMode.FIXED, "固定项目"),
                                 (m.Project.BillingMode.USAGE, "随量项目")]},
                ]}
-        if panel in ("new", "edit"):
+        if panel in ("new", "new_fixed", "new_usage", "edit"):
             if form is None:
-                form = f.ProjectForm(instance=obj)
-                formsets = [("付款阶段", f.StageFormSet(instance=obj or m.Project(), prefix="stages"))]
-            ctx.update(form=form, formsets=formsets or [],
-                       sync_default_period=svc.previous_period(obj.usage_cycle) if obj else "",
-                       hint="项目编号由系统自动生成（P001 起顺延），阶段序号按行顺序自动编号，不需要填写。"
-                            "阶段填写到账日期和金额后，保存即自动计算并记入贡献人账户；修改后再保存会追加差额。"
-                            "项目成员在本页的“成员”面板里增减。")
+                if obj is not None:
+                    mode = obj.billing_mode
+                elif panel == "new_usage":
+                    mode = m.Project.BillingMode.USAGE
+                elif panel == "new_fixed":
+                    mode = m.Project.BillingMode.FIXED
+                else:
+                    mode = ""  # panel=new：先选择合同类型
+            else:  # 校验失败回显：按提交的 mode（新面板）或项目原值
+                mode = (request.POST.get("mode") or getattr(obj, "billing_mode", None)
+                        or request.POST.get("billing_mode") or m.Project.BillingMode.FIXED)
+            if mode:
+                if form is None:
+                    form = (f.UsageProjectForm if mode == m.Project.BillingMode.USAGE
+                            else f.FixedProjectForm)(instance=obj)
+                    if mode == m.Project.BillingMode.FIXED:
+                        formsets = [("付款阶段", f.StageFormSet(instance=obj or m.Project(), prefix="stages"))]
+                if mode == m.Project.BillingMode.USAGE:
+                    hint = ("随量项目没有合同额和居间费：收款 = 业务流水 × 随量比例，由周边系统按期拉取；"
+                            "项目编号自动生成（P001 起顺延）。")
+                else:
+                    hint = ("项目编号自动生成（P001 起顺延），阶段序号按行顺序自动编号；"
+                            "各阶段计划金额合计应等于合同额，到账后自动记入贡献人账户。")
+                ctx.update(form=form, formsets=formsets or [], form_mode=mode,
+                           sync_default_period=svc.previous_period(obj.usage_cycle) if obj else "", hint=hint)
         elif panel == "members" and obj is not None:
             S = m.ProjectAssignment.Status
             members = list(obj.assignments.filter(status=S.CONFIRMED).select_related("role", "partner"))
@@ -626,10 +694,190 @@ class ProjectPage(LoginRequiredMixin, View):
         elif panel == "detail" and obj is not None:
             ctx.update(project_detail_ctx(request, obj))
         elif panel == "payment" and obj is not None:
-            ctx.update(payment_form=form or f.PaymentForm(project=obj),
-                       hint="选择付款阶段，填写该阶段的实际到账金额和日期；保存后自动重算并记入贡献人账户。"
-                            "到账合计不能超过合同额，已结算季度的到账需先冲正该季度。")
+            fixed_stage = self._reminder_stage(obj)
+            if form is None:
+                form = (f.PaymentForm(project=obj, fixed_stage=fixed_stage) if fixed_stage
+                        else f.PaymentForm(project=obj))
+            hint = ("按回款提示登记下一待回款阶段：金额默认填入计划未收余额，可修改；保存后自动重算贡献人账户。"
+                    if fixed_stage else
+                    "该项目所有阶段均已到账，如为更正可选阶段修改；保存后自动重算贡献人账户。")
+            ctx.update(payment_form=form, fixed_stage=fixed_stage, hint=hint)
+        elif panel == "payment_new" and self.list_url_name == "payment_list":
+            ctx.update(payment_new_form=form or f.ProjectPaymentForm(),
+                       hint="人工录入项目与付款阶段后登记到账金额和日期，用于系统没有提醒的回款（如补录、临时来款）；"
+                            "保存后自动重算贡献人账户。")
         return render(request, self.template_name, ctx)
+
+
+class PaymentPage(ProjectPage):
+    """回款管理（管理页）：标准回款记录管理（增删改查），仅 admin/GP 可进入。
+
+    工具栏“新增回款”人工选项目与阶段登记到账；行内“编辑”改到账金额/日期，“删除”清空到账。
+    """
+
+    template_name = "core/payment_list.html"
+    list_url_name = "payment_list"
+    title = "回款管理"
+    allowed_panels = ("payment", "payment_new")
+
+    def _render(self, request, form=None, formsets=None, panel=None, obj=None, member_form=None):
+        panel = panel or request.GET.get("panel") or ""
+        pk = request.GET.get("pk") or ""
+        if panel not in self.allowed_panels:
+            panel, obj = "", None
+        if pk.isdigit() and obj is None and panel == "payment":
+            obj = get_object_or_404(m.Project.objects.select_related("rule"), pk=pk)
+        start = _parse_date(request.GET.get("start"))
+        end = _parse_date(request.GET.get("end"))
+        q = (request.GET.get("q") or "").strip()
+        billing = request.GET.get("billing") or ""
+        stages = (m.PaymentStage.objects.exclude(received_date=None)
+                  .select_related("project", "project__rule")
+                  .order_by("-received_date", "project__code", "-seq"))
+        if start:
+            stages = stages.filter(received_date__gte=start)
+        if end:
+            stages = stages.filter(received_date__lte=end)
+        if q:
+            stages = stages.filter(Q(project__code__icontains=q) | Q(project__name__icontains=q))
+        if billing in dict(m.Project.BillingMode.choices):
+            stages = stages.filter(project__billing_mode=billing)
+        rows, total = [], Decimal(0)
+        seen_projects = {}
+        for s in stages:
+            rows.append({"stage": s, "project": s.project})
+            total += s.received_amount
+            seen_projects.setdefault(s.project_id, s.project)
+        details = [{"project": p, "detail": project_detail_ctx(request, p)} for p in seen_projects.values()]
+        ctx = {
+            "title": self.title, "readonly": self.readonly, "panel": panel, "object": obj,
+            "rows": rows, "total": total, "count": len(rows), "start": start, "end": end,
+            "details": details,
+            "filters": [
+                {"name": "q", "label": "项目编号或名称", "type": "text", "value": q},
+                {"name": "billing", "label": "项目类型", "type": "select", "value": billing,
+                 "options": [(m.Project.BillingMode.FIXED, "固定合同"),
+                             (m.Project.BillingMode.USAGE, "随量计量")]},
+            ],
+        }
+        if panel == "payment" and obj is not None:
+            fixed_stage = None
+            stage_param = request.GET.get("stage") or ""
+            if stage_param.isdigit():
+                fixed_stage = obj.stages.filter(pk=int(stage_param)).first()
+            if fixed_stage is None:
+                fixed_stage = self._reminder_stage(obj)
+            if form is None:
+                form = (f.PaymentForm(project=obj, fixed_stage=fixed_stage) if fixed_stage
+                        else f.PaymentForm(project=obj))
+            editing = bool(fixed_stage and fixed_stage.received_date)
+            hint = ("编辑回款记录：修改该阶段的到账金额和到账日期，保存后自动重算贡献人账户。"
+                    if editing else
+                    ("按回款提示登记下一待回款阶段：金额默认填入计划未收余额，可修改；保存后自动重算贡献人账户。"
+                     if fixed_stage else "该项目所有阶段均已到账，如为更正可选阶段修改；保存后自动重算贡献人账户。"))
+            ctx.update(payment_form=form, fixed_stage=fixed_stage, editing=editing, hint=hint)
+        elif panel == "payment_new":
+            projects_meta = []
+            for p in m.Project.objects.prefetch_related("stages").order_by("code"):
+                projects_meta.append({
+                    "id": p.pk, "mode": p.billing_mode,
+                    "stages": [{"id": s.pk,
+                                "label": f"第{s.seq}期{s.name or ''}（计划 {s.planned_amount}，已到账 {s.received_amount}）"}
+                               for s in p.stages.all()],
+                })
+            ctx.update(payment_new_form=form or f.ProjectPaymentForm(),
+                       payment_projects=projects_meta,
+                       hint="固定合同：选项目后选择付款阶段录入到账金额与日期（按阶段回款）；"
+                            "随量合同：选项目后填写计量期间（如 2026-11 / 2026-Q1）录入到账（随量回款），"
+                            "期间已有阶段自动匹配，没有则按本次金额新建回款阶段；保存后自动重算贡献人账户。")
+        return render(request, self.template_name, ctx)
+
+    def post(self, request):
+        action = request.POST.get("action") or ""
+        if action == "payment_delete":
+            _require_edit(request)
+            pk = request.POST.get("stage") or ""
+            stage = get_object_or_404(m.PaymentStage.objects.select_related("project"),
+                                      pk=pk) if pk.isdigit() else None
+            if stage is None:
+                messages.error(request, "要删除的回款记录不存在")
+            elif stage.received_date and svc.quarter_settled(stage.received_date):
+                messages.error(request, "该回款所在季度已分红结算，需先到“股东分红”冲正后才能删除")
+            else:
+                with transaction.atomic():
+                    stage.received_amount = Decimal(0)
+                    stage.received_date = None
+                    stage.save(update_fields=["received_amount", "received_date"])
+                    svc.repost_project(stage.project)
+                messages.success(request, f"已删除 {stage.project.code} 第{stage.seq}期回款记录，贡献收益已重算")
+            return redirect(self.list_url_name)
+        if action not in ("payment", "payment_new"):
+            return redirect(self.list_url_name)
+        return super().post(request)
+
+
+class ReadOnlyPageMixin:
+    """只读查询页：固定只读、关闭管理闸门、禁止一切写操作。
+
+    页面内容由类属性固定（readonly），不随访问者角色变化；角色差异只体现在
+    菜单里能否看到该页入口。
+    """
+
+    require_edit = False
+    readonly = True
+    allowed_panels = ()
+
+    def post(self, request, *args, **kwargs):
+        return HttpResponseForbidden("只读查询页不接受修改")
+
+
+class ProjectViewPage(ReadOnlyPageMixin, ProjectPage):
+    """项目查询：固定只读的项目列表（对应菜单“项目查询”）。"""
+
+    list_url_name = "project_view"
+    title = "项目查询"
+
+    def _row_extra(self, request, project, stages):
+        # 只读页无面板机制，详情以行内弹窗展示
+        return {"detail": project_detail_ctx(request, project)}
+
+
+class PaymentViewPage(LoginRequiredMixin, ReadOnlyPageMixin, View):
+    """回款查询：固定只读的回款记录查询页（每个已到账的付款阶段一条记录）。
+
+    支持按到账日期区间、项目关键字、项目类型筛选；只读、不接受任何写操作。
+    """
+
+    def get(self, request):
+        start, end = _period(request)
+        q = (request.GET.get("q") or "").strip()
+        billing = request.GET.get("billing") or ""
+        stages = (m.PaymentStage.objects.exclude(received_date=None)
+                  .filter(received_date__gte=start, received_date__lte=end)
+                  .select_related("project", "project__rule")
+                  .order_by("-received_date", "project__code", "-seq"))
+        if q:
+            stages = stages.filter(Q(project__code__icontains=q) | Q(project__name__icontains=q))
+        if billing in dict(m.Project.BillingMode.choices):
+            stages = stages.filter(project__billing_mode=billing)
+        rows = []
+        total = Decimal(0)
+        seen_projects = {}
+        for s in stages:
+            rows.append({"stage": s, "project": s.project})
+            total += s.received_amount
+            seen_projects.setdefault(s.project_id, s.project)
+        details = [{"project": p, "detail": project_detail_ctx(request, p)} for p in seen_projects.values()]
+        return render(request, "core/payment_view.html", {
+            "title": "回款查询", "start": start, "end": end, "rows": rows,
+            "total": total, "count": len(rows), "details": details,
+            "filters": [
+                {"name": "q", "label": "项目编号或名称", "type": "text", "value": q},
+                {"name": "billing", "label": "项目类型", "type": "select", "value": billing,
+                 "options": [(m.Project.BillingMode.FIXED, "固定合同"),
+                             (m.Project.BillingMode.USAGE, "随量计量")]},
+            ],
+        })
 
 
 class ProjectProgressCreate(LoginRequiredMixin, View):
@@ -808,8 +1056,6 @@ class MyAccount(LoginRequiredMixin, View):
         p = person_of(request.user)
         panel = panel or request.GET.get("panel") or ""
         if p is None:
-            if scope(request.user) != OWN:  # 未关联人员的管理员，首页直接进收益看板
-                return redirect("home")
             return render(request, self.template_name, {"title": "我的主页", "partner": None, "panel": ""})
         today = dt.date.today()
         start = _parse_date(request.GET.get("start"))
@@ -968,49 +1214,219 @@ class SettingPage(LoginRequiredMixin, View):
         return self.get(request, form=form)
 
 
+class AuditPage(LoginRequiredMixin, View):
+    """审计日志：只读列表，自动记录登录/退出与关键业务数据的增删改（core/audit.py）。"""
+
+    template_name = "core/audit_log.html"
+
+    def get(self, request):
+        _require_gl(request)
+        logs = m.AuditLog.objects.all()
+        action = request.GET.get("action") or ""
+        model = request.GET.get("model") or ""
+        q = (request.GET.get("q") or "").strip()
+        start = _parse_date(request.GET.get("start"))
+        end = _parse_date(request.GET.get("end"))
+        if action:
+            logs = logs.filter(action=action)
+        if model:
+            logs = logs.filter(model=model)
+        if q:
+            logs = logs.filter(Q(user_name__icontains=q) | Q(obj__icontains=q) | Q(note__icontains=q))
+        if start:
+            logs = logs.filter(at__date__gte=start)
+        if end:
+            logs = logs.filter(at__date__lte=end)
+        models_used = list(
+            m.AuditLog.objects.order_by("model").values_list("model", flat=True).distinct()
+        )
+        filters = [
+            {"name": "action", "label": "动作", "type": "select", "value": action,
+             "options": m.AuditLog.Action.choices},
+            {"name": "model", "label": "对象类型", "type": "select", "value": model,
+             "options": [(x, x) for x in models_used]},
+            {"name": "q", "label": "操作人 / 对象 / 详情", "type": "text", "value": q},
+            {"name": "start", "label": "开始日期", "type": "date", "value": request.GET.get("start") or ""},
+            {"name": "end", "label": "结束日期", "type": "date", "value": request.GET.get("end") or ""},
+        ]
+        return render(request, self.template_name, {
+            "title": "审计日志",
+            "rows": logs[:500],  # 与其他列表页一致不分页，只展示最近 500 条，用筛选条件缩小范围
+            "filters": filters,
+        })
+
+
+# ---------------------------------------------------------------- 权限设置
+
+
+class PermissionPage(LoginRequiredMixin, View):
+    """权限设置（仅 admin）：为每个登录账号分配可访问的菜单页面。
+
+    只控制固定菜单的可见与页面访问；业务数据的编辑权限、数据范围仍按角色与系统参数。
+    """
+
+    template_name = "core/permission_list.html"
+
+    def get(self, request):
+        _require_gl(request)
+        return self._render(request)
+
+    def post(self, request):
+        _require_gl(request)
+        from django.contrib.auth.models import User
+
+        pk = request.POST.get("pk") or ""
+        u = get_object_or_404(User, pk=pk) if pk.isdigit() else None
+        if u is None:
+            messages.error(request, "请先选择要设置的用户")
+            return redirect("permission_list")
+        if u.is_superuser:
+            messages.error(request, "超级管理员始终拥有全部菜单权限，无需配置")
+            return redirect("permission_list")
+        action = request.POST.get("action") or "save"
+        if action == "reset":
+            m.MenuPermission.objects.filter(user=u).delete()
+            messages.success(request, f"已将 {u.get_username()} 恢复为按角色默认菜单权限")
+            return redirect("permission_list")
+        role_menus = default_menus(u)
+        chosen = sorted({x for x in request.POST.getlist("menus") if x in role_menus})
+        m.MenuPermission.objects.update_or_create(user=u, defaults={"menus": chosen})
+        messages.success(request, f"已保存 {u.get_username()} 的菜单权限（{len(chosen)} 项）")
+        return redirect("permission_list")
+
+    @staticmethod
+    def _role_label(u, person):
+        """权限设置页展示的角色名：ADMIN / GP / LP / STUFF。"""
+        return role_of(u)
+
+    def _render(self, request):
+        from django.contrib.auth.models import User
+
+        rows = []
+        perms = {mp.user_id: mp for mp in m.MenuPermission.objects.all()}
+        for u in User.objects.select_related("partner").order_by("id"):
+            person = getattr(u, "partner", None)
+            mp = perms.get(u.pk)
+            allowed = allowed_menus(u)
+            role_menus = default_menus(u)
+            rows.append({
+                "user": u, "person": person, "role": self._role_label(u, person),
+                "custom": bool(mp and mp.menus is not None), "is_super": u.is_superuser,
+                "allowed": allowed, "role_menus": role_menus,
+                "allowed_labels": [label for _, items in MENU_GROUPS for name, label in items if name in allowed],
+            })
+        panel = request.GET.get("panel") or ""
+        target, groups_ui = None, []
+        if panel == "perm" and (request.GET.get("pk") or "").isdigit():
+            target = next((r for r in rows if r["user"].pk == int(request.GET["pk"])), None)
+            if target is None:
+                panel = ""
+        if target:
+            tu = target["user"]
+            role_menus, eff = default_menus(tu), allowed_menus(tu)
+            for gname, items in MENU_GROUPS:
+                g_items = []
+                for name, label in items:
+                    if target["is_super"]:
+                        g_items.append({"name": name, "label": label, "checked": name in eff,
+                                        "disabled": True, "note": "超级管理员"})
+                    elif name == "my_account" and name in role_menus:
+                        g_items.append({"name": name, "label": label, "checked": True,
+                                        "disabled": True, "note": "登录即可见"})
+                    else:
+                        ok_role = name in role_menus
+                        g_items.append({"name": name, "label": label,
+                                        "checked": (name in eff) if ok_role else False,
+                                        "disabled": not ok_role,
+                                        "note": "" if ok_role else "当前角色不可用"})
+                groups_ui.append({"name": gname, "items": g_items})
+        return render(request, self.template_name, {
+            "title": "权限设置", "rows": rows, "panel": panel if target else "",
+            "target": target if target else None, "groups_ui": groups_ui,
+        })
+
+
 # ---------------------------------------------------------------- 公司账户 / 项目账户
 
 
-class CompanyAccount(LoginRequiredMixin, View):
-    """公司账户：总账（期初 / 当期进账 / 当期支出 / 期末）与明细账；录入初始余额/调整在本页内联。"""
+class CompanyAccount(LoginRequiredMixin, EditPageGuard, View):
+    """公司账户（管理页）：当前余额 + 全口径入出记录（项目回款/固定费用/股东分红/月结分配等）。"""
+
+    title = "公司账户"
+    readonly = False
 
     def get(self, request, form=None, panel=None):
-        start, end = _period(request)
-        tab = request.GET.get("tab") or "summary"
-        K = m.CompanyEntry.Kind
-        qs = m.CompanyEntry.objects.select_related("settlement")
-        opening = sum((e.amount for e in qs.filter(date__lt=start)), Decimal(0))
-        period = list(qs.filter(date__range=(start, end)).order_by("date", "id"))
+        # 全口径资金流水：入账＝项目回款、手工初始余额/调整；出账＝固定费用、股东分红、
+        # 月结分配（月度结算录入的工资/退出资款/报销/分红提取）、手工调整。
+        # 季度结算自动生成的留存/承担亏损是内部结转，不再重复计入。
+        events = []
 
-        def pos(kind):
-            return sum((e.amount for e in period if e.kind == kind and e.amount > 0), Decimal(0))
+        def add(date, event, summary, inflow=Decimal(0), outflow=Decimal(0), seq=0, pk=0):
+            events.append({"date": date, "event": event, "summary": summary,
+                           "in": inflow, "out": outflow, "_sort": (date, seq, pk)})
 
-        def neg(kind):
-            return sum((-e.amount for e in period if e.kind == kind and e.amount < 0), Decimal(0))
-
-        in_initial, in_retain, in_adjust = pos(K.INITIAL), pos(K.RETAIN), pos(K.ADJUST)
-        out_loss = neg(K.LOSS)
-        out_other = neg(K.ADJUST) + neg(K.INITIAL) + neg(K.RETAIN)
-        total_in, total_out = in_initial + in_retain + in_adjust, out_loss + out_other
-        rows, run = [], opening
-        for e in period:
-            run += e.amount
-            rows.append({
-                "entry": e, "balance": run,
-                "in": e.amount if e.amount > 0 else None, "out": -e.amount if e.amount < 0 else None,
-                "source": f"结算自动（{e.settlement}）" if e.settlement_id else "手工录入",
-            })
+        for s in (m.PaymentStage.objects.exclude(received_date=None)
+                  .select_related("project").order_by("received_date", "project__code", "seq")):
+            stage_name = f"第{s.seq}期" + (f" {s.name}" if s.name else "")
+            add(s.received_date, "项目回款", f"{s.project.code} {s.project.name} · {stage_name}",
+                inflow=s.received_amount, seq=1, pk=s.pk)
+        for e in m.FixedExpense.objects.order_by("date", "id"):
+            summary = e.get_category_display() + (f" · {e.note}" if e.note else "")
+            add(e.date, "固定费用", summary, outflow=e.amount, seq=2, pk=e.pk)
+        for st in (m.DividendSettlement.objects.filter(reversed=False, distributed__gt=0)
+                   .order_by("year", "quarter")):
+            end = svc.quarter_range(st.year, st.quarter)[1]
+            add(end, "股东分红", f"{st.year}Q{st.quarter} 季度分红（分给合伙人）",
+                outflow=st.distributed, seq=3, pk=st.pk)
+        for e in (m.AccountEntry.objects.filter(kind__in=m.AccountEntry.WITHDRAW_KINDS, amount__lt=0)
+                  .select_related("partner").order_by("date", "id")):
+            summary = f"{e.partner} · {e.get_kind_display()}" + (f" · {e.note}" if e.note else "")
+            add(e.date, "月结分配", summary, outflow=-e.amount, seq=4, pk=e.pk)
+        # 手工录入的公司账户流水（初始余额/调整等）；季度结算自动生成的流水不重复计入
+        for e in m.CompanyEntry.objects.filter(settlement__isnull=True).order_by("date", "id"):
+            add(e.date, e.get_kind_display(), e.note or e.get_kind_display(),
+                inflow=e.amount if e.amount > 0 else Decimal(0),
+                outflow=-e.amount if e.amount < 0 else Decimal(0), seq=0, pk=e.pk)
+        events.sort(key=lambda x: x["_sort"])
+        # 工具栏检索：事件类型 / 摘要关键字 / 起止日期；余额在过滤后的流水上重新累计
+        q = (request.GET.get("q") or "").strip()
+        kind = request.GET.get("kind") or ""
+        start = _parse_date(request.GET.get("start"))
+        end = _parse_date(request.GET.get("end"))
+        if kind:
+            events = [e for e in events if e["event"] == kind]
+        if q:
+            ql = q.lower()
+            events = [e for e in events if ql in e["summary"].lower() or ql in e["event"].lower()]
+        if start:
+            events = [e for e in events if e["date"] >= start]
+        if end:
+            events = [e for e in events if e["date"] <= end]
+        run = Decimal(0)
+        total_in = total_out = Decimal(0)
+        rows = []
+        for ev in events:
+            run += ev["in"] - ev["out"]
+            total_in += ev["in"]
+            total_out += ev["out"]
+            rows.append({**ev, "balance": run})
         panel = panel or request.GET.get("panel") or ""
-        if panel != "new" or not can_edit(request.user):
+        if panel != "new" or self.readonly:
             panel = ""
         if panel and form is None:
             form = f.CompanyEntryForm()
         return render(request, "core/accounts_company.html", {
-            "title": "公司账户", "tab": tab, "start": start, "end": end, "panel": panel, "form": form,
-            "opening": opening, "closing": opening + total_in - total_out,
-            "in_initial": in_initial, "in_retain": in_retain, "in_adjust": in_adjust,
-            "out_loss": out_loss, "out_other": out_other, "total_in": total_in, "total_out": total_out,
-            "rows": rows, "balance": svc.company_balance(),
+            "title": self.title, "readonly": self.readonly,
+            "panel": panel, "form": form,
+            "rows": rows, "balance": run, "total_in": total_in, "total_out": total_out,
+            "filters": [
+                {"name": "kind", "label": "事件", "type": "select", "value": kind,
+                 "options": [(k, k) for k in ("项目回款", "固定费用", "股东分红", "月结分配",
+                                              "初始余额", "季度留存", "承担季度亏损", "调整")]},
+                {"name": "q", "label": "摘要关键字", "type": "text", "value": q},
+                {"name": "start", "label": "起始日期", "type": "date", "value": request.GET.get("start", "")},
+                {"name": "end", "label": "截止日期", "type": "date", "value": request.GET.get("end", "")},
+            ],
         })
 
     def post(self, request):
@@ -1023,6 +1439,39 @@ class CompanyAccount(LoginRequiredMixin, View):
         return self.get(request, form=form, panel="new")
 
 
+class CompanyViewPage(ReadOnlyPageMixin, CompanyAccount):
+    """公司账户查询：固定只读（对应菜单“账户查询”）。"""
+
+    title = "账户查询"
+
+
+def _project_ledger_summary(start, end):
+    """项目账户总账：每个项目在期间内的期初余额、进账与支出（股东池/贡献人分配/人员工资）。
+
+    “回款查询”的总账 TAB 与“项目账户”共用同一份汇总口径。
+    """
+    summary = []
+    for p in m.Project.objects.select_related("rule").order_by("code"):
+        opening = in_amt = out_pool = out_contrib = out_salary = Decimal(0)
+        for s in p.stages.exclude(received_date=None).order_by("received_date", "seq"):
+            bd = svc.stage_breakdown(s)
+            contrib = sum((rs.net for rs in bd.roles if rs.partners), Decimal(0))
+            salary = sum((rs.salary_deduct for rs in bd.roles), Decimal(0))
+            if s.received_date < start:
+                opening += s.received_amount - bd.shareholder_pool - contrib - salary
+            elif s.received_date <= end:
+                in_amt += s.received_amount
+                out_pool += bd.shareholder_pool
+                out_contrib += contrib
+                out_salary += salary
+        summary.append({
+            "project": p, "opening": opening, "in_amt": in_amt, "out_pool": out_pool,
+            "out_contrib": out_contrib, "out_salary": out_salary,
+            "closing": opening + in_amt - out_pool - out_contrib - out_salary,
+        })
+    return summary
+
+
 class ProjectAccounts(LoginRequiredMixin, View):
     """项目账户：总账（每个项目一行）与明细账（选一个项目，按阶段记进账与分配）。"""
 
@@ -1030,25 +1479,7 @@ class ProjectAccounts(LoginRequiredMixin, View):
         start, end = _period(request)
         tab = request.GET.get("tab") or "summary"
         projects = list(m.Project.objects.select_related("rule").order_by("code"))
-        summary = []
-        for p in projects:
-            opening = in_amt = out_pool = out_contrib = out_salary = Decimal(0)
-            for s in p.stages.exclude(received_date=None).order_by("received_date", "seq"):
-                bd = svc.stage_breakdown(s)
-                contrib = sum((rs.net for rs in bd.roles if rs.partners), Decimal(0))
-                salary = sum((rs.salary_deduct for rs in bd.roles), Decimal(0))
-                if s.received_date < start:
-                    opening += s.received_amount - bd.shareholder_pool - contrib - salary
-                elif s.received_date <= end:
-                    in_amt += s.received_amount
-                    out_pool += bd.shareholder_pool
-                    out_contrib += contrib
-                    out_salary += salary
-            summary.append({
-                "project": p, "opening": opening, "in_amt": in_amt, "out_pool": out_pool,
-                "out_contrib": out_contrib, "out_salary": out_salary,
-                "closing": opening + in_amt - out_pool - out_contrib - out_salary,
-            })
+        summary = _project_ledger_summary(start, end)
         # 明细账：选中的项目，默认第一个有到账的项目
         pid = request.GET.get("project")
         selected = next((p for p in projects if pid and pid.isdigit() and p.pk == int(pid)), None)
@@ -1157,6 +1588,14 @@ class LoginView(auth_views.LoginView):
         except Exception:  # noqa: BLE001
             pass
         return super().form_valid(form)
+
+    def get_success_url(self):
+        url = super().get_success_url()
+        user = self.request.user
+        # 默认落地页是“我的主页”；没有该菜单的角色（如 ADMIN）落到其第一个可用菜单
+        if url == reverse("my_account") and "my_account" not in allowed_menus(user):
+            return reverse(first_allowed_menu(user))
+        return url
 
     def form_invalid(self, form):
         key = _fail_key(form)

@@ -34,6 +34,7 @@ from .models import (
 
 CENT = Decimal("0.01")
 ZERO = Decimal("0")
+ONE = Decimal("1")
 
 # 随量计量项目的期间格式：按月 YYYY-MM，按季 YYYY-Qn
 MONTH_RE = re.compile(r"^(\d{4})-(0[1-9]|1[0-2])$")
@@ -115,14 +116,26 @@ class StageBreakdown:
 
 
 def _role_gross(project: Project, received: Decimal, ratio: Decimal) -> Decimal:
-    if project.contract_amount == 0:
-        return ZERO
-    return q2(received * project.base_amount / project.contract_amount * ratio)
+    return q2(received * _base_factor(project) * ratio)
 
 
 def _base_factor(project: Project) -> Decimal:
-    """到账金额折算分配基数的系数（摊居间费用），合同额为 0 时不折算。"""
+    """到账金额折算分配基数的系数（摊居间费用）。
+
+    随量计量项目没有合同额和居间费，到账金额本身就是分配基数（系数 1）；
+    固定合同项目按（合同额 - 居间费）/ 合同额折算，合同额为 0 时不折算。
+    """
+    if project.billing_mode == Project.BillingMode.USAGE:
+        return ONE
     return (project.base_amount / project.contract_amount) if project.contract_amount else ZERO
+
+
+def _cap_within_base(project: Project, cap: Decimal) -> Decimal:
+    """优先贡献分配额度内部分的分配基数：固定合同额度不超过合同额，随量没有合同额直接用额度。"""
+    if cap <= ZERO:
+        return ZERO
+    limit = cap if project.billing_mode == Project.BillingMode.USAGE else min(project.contract_amount, cap)
+    return q2(limit * _base_factor(project))
 
 
 def _cap_allocations(project: Project, stages: list[PaymentStage]) -> dict:
@@ -284,11 +297,11 @@ def company_balance(until: dt.date | None = None) -> Decimal:
 
 
 @transaction.atomic
-def settle_quarter(year: int, quarter: int) -> DividendSettlement:
-    """季度分红结算。
+def settle_quarter(year: int, quarter: int, retained: Decimal | None = None) -> DividendSettlement:
+    """季度分红结算（股东分红）。
 
     季度结余 = 股东池 - 固定费用。
-    - 结余为正：按系统参数“留存比例”留存到公司账户（默认 0），其余按持股份额分红。
+    - 结余为正：留存公司（GP 录入的保留金额；未录入时按系统参数“留存比例”），其余按持股份额分红。
     - 结余为负：先由公司账户余额承担；公司余额不够时，差额按持股份额记为合伙人负数分红。
       即只要公司账户不出现负数，就不从合伙人账户扣。
     """
@@ -302,9 +315,11 @@ def settle_quarter(year: int, quarter: int) -> DividendSettlement:
     _, end = quarter_range(year, quarter)
     pool, expenses = quarter_pool(year, quarter), quarter_expenses(year, quarter)
     result = pool - expenses
+    manual_retained = q2(retained) if retained is not None else None
     retained = covered = ZERO
     if result > 0:
-        retained = q2(result * SystemSetting.get().retain_ratio)
+        retained = (q2(min(max(manual_retained, ZERO), result)) if manual_retained is not None
+                    else q2(result * SystemSetting.get().retain_ratio))
     elif result < 0:
         covered = min(-result, max(ZERO, company_balance(end)))
     distributed = result - retained + covered
@@ -446,10 +461,11 @@ def assignment_shares(project: Project) -> list[dict]:
     - 同一角色内按角色内占比拆分，合计不足 1 时由已确认成员分满（与 stage_breakdown 一致）。
 
     按合同额全部回款的预期口径计算、不扣人员工资，因此不随到账进度变化。
+    随量计量项目没有合同额、不存在“全部回款”的预期，各列为 0。
     """
     base = project.base_amount
     cap = project.contribution_priority_amount or ZERO
-    within_base = q2(min(project.contract_amount, cap) * _base_factor(project)) if cap > ZERO else ZERO
+    within_base = _cap_within_base(project, cap) if base else ZERO
     beyond_base = base - within_base
     role_list = list(project.rule.roles.all().order_by("id"))
     within_parts = dict((r.id, amt) for r, amt in split(within_base, [(r, r.ratio) for r in role_list]))
@@ -563,8 +579,10 @@ def project_report(project: Project, people: list[Partner] | None = None) -> dic
     expected = defaultdict(lambda: {"expected_contribution": ZERO, "expected_dividend": ZERO})
     base = project.base_amount
     cap = project.contribution_priority_amount or ZERO
-    # 合同预期按合同额全部回款计算：额度内部分全部归贡献（不扣人员工资），额度外按比例机制
-    within_base = q2(min(project.contract_amount, cap) * _base_factor(project)) if cap > ZERO else ZERO
+    # 合同预期按合同额全部回款计算：额度内部分全部归贡献（不扣人员工资），额度外按比例机制。
+    # 随量计量项目没有合同额、不存在“全部回款”的预期，合同预期各列为 0。
+    has_contract = project.billing_mode != Project.BillingMode.USAGE
+    within_base = _cap_within_base(project, cap) if has_contract else ZERO
     beyond_base = base - within_base
     expected_pool = q2(beyond_base * project.rule.shareholder_ratio)
     role_list = list(project.rule.roles.all().order_by("id"))
@@ -631,8 +649,11 @@ def partner_report(partner: Partner, start: dt.date, end: dt.date) -> dict:
 # ---------------------------------------------------------------- 结算预览与汇总报表
 
 
-def preview_quarter(year: int, quarter: int) -> dict:
-    """结算前预览，不写数据。已结算的季度返回结算记录。"""
+def preview_quarter(year: int, quarter: int, retained: Decimal | None = None) -> dict:
+    """结算前预览，不写数据。已结算的季度返回结算记录。
+
+    retained：GP 录入的公司保留金额；None 时按系统参数留存比例计算（结余为正才留存）。
+    """
     st = DividendSettlement.objects.filter(year=year, quarter=quarter, reversed=False).first()
     if st:
         shares = [(e.partner, e.amount) for e in st.accountentry_set.select_related("partner").order_by("partner_id")]
@@ -643,10 +664,11 @@ def preview_quarter(year: int, quarter: int) -> dict:
     _, end = quarter_range(year, quarter)
     pool, expenses = quarter_pool(year, quarter), quarter_expenses(year, quarter, live=True)
     result = pool - expenses
-    retained = covered = ZERO
+    covered = ZERO
     if result > 0:
-        retained = q2(result * SystemSetting.get().retain_ratio)
-    elif result < 0:
+        retained = q2(min(max(retained, ZERO), result)) if retained is not None else q2(result * SystemSetting.get().retain_ratio)
+    else:
+        retained = ZERO
         covered = min(-result, max(ZERO, company_balance(end)))
     distributed = result - retained + covered
     shares = split(distributed, [(p, p.share_ratio) for p in _dividend_partners()]) if distributed else []

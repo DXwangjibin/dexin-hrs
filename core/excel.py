@@ -52,7 +52,7 @@ def response(wb, filename):
 def projects_workbook(data, by_stage=False):
     wb = Workbook()
     people = data["people"]
-    headers = ["项目编号", "项目名称", "业务类型", "合同额", "居间费", "已到账"]
+    headers = ["项目编号", "项目名称", "分配规则", "合同额", "居间费", "已到账"]
     for p in people:
         headers += [f"{p}-贡献收益", f"{p}-分红收益(参考)", f"{p}-合计"]
     rows = []
@@ -65,7 +65,7 @@ def projects_workbook(data, by_stage=False):
     _sheet(wb.active, "项目汇总", headers, rows)
 
     if by_stage:  # 项目 × 阶段 × 每人
-        headers = ["项目编号", "项目名称", "业务类型", "阶段", "阶段名称", "期间", "计划金额", "到账日期", "到账金额",
+        headers = ["项目编号", "项目名称", "分配规则", "阶段", "阶段名称", "期间", "计划金额", "到账日期", "到账金额",
                    "分配基数", "额度内基数", "额度外基数", "待认领", "股东池"]
         for p in people:
             headers += [f"{p}-贡献收益", f"{p}-分红收益(参考)", f"{p}-合计"]

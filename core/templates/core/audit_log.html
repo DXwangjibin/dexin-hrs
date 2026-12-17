@@ -1,0 +1,53 @@
+{% extends "core/base.html" %}
+{% load ui %}
+{% block content %}
+<div class="card">
+  <div class="card-header">
+    <form method="get" class="d-flex flex-wrap gap-2 filter-bar w-100">
+      {% for f in filters %}
+        {% if f.type == 'select' %}
+          <select name="{{ f.name }}" class="form-select form-select-sm" style="width:auto">
+            <option value="">全部{{ f.label }}</option>
+            {% for v, t in f.options %}<option value="{{ v }}" {% if v == f.value %}selected{% endif %}>{{ t }}</option>{% endfor %}
+          </select>
+        {% elif f.type == 'date' %}
+          <input type="date" name="{{ f.name }}" value="{{ f.value }}" class="form-control form-control-sm" style="width:auto">
+        {% else %}
+          <div class="input-icon"><span class="input-icon-addon">{% icon 'search' 16 %}</span>
+            <input name="{{ f.name }}" class="form-control form-control-sm" value="{{ f.value }}" placeholder="{{ f.label }}"></div>
+        {% endif %}
+      {% endfor %}
+      <button class="btn btn-primary btn-sm">{% icon 'search' 16 %}查询</button>
+    </form>
+  </div>
+  <div class="table-responsive">
+  <table class="table table-vcenter card-table">
+    <thead><tr>
+      <th>时间</th><th>动作</th><th>对象类型</th><th>对象</th><th>操作人</th><th>IP</th><th>详情</th>
+    </tr></thead>
+    <tbody>
+    {% for r in rows %}
+    <tr>
+      <td class="text-nowrap">{{ r.at|date:"Y-m-d H:i" }}</td>
+      <td class="text-nowrap">
+        {% if r.action == 'create' %}<span class="badge bg-success-lt">新增</span>
+        {% elif r.action == 'update' %}<span class="badge bg-blue-lt">修改</span>
+        {% elif r.action == 'delete' %}<span class="badge bg-danger-lt">删除</span>
+        {% elif r.action == 'login' %}<span class="badge bg-azure-lt">登录</span>
+        {% else %}<span class="badge bg-secondary-lt">退出</span>{% endif %}
+      </td>
+      <td class="text-nowrap">{{ r.model }}</td>
+      <td>{{ r.obj }}</td>
+      <td class="text-nowrap">{{ r.user_name }}</td>
+      <td class="text-nowrap text-secondary">{{ r.ip|default:"-" }}</td>
+      <td class="small text-secondary">{{ r.note }}</td>
+    </tr>
+    {% empty %}
+      <tr><td colspan="7" class="empty">暂无审计记录</td></tr>
+    {% endfor %}
+    </tbody>
+  </table>
+  </div>
+  {% if rows %}<div class="card-footer text-secondary small">显示最近 {{ rows|length }} 条，可用筛选条件缩小范围</div>{% endif %}
+</div>
+{% endblock %}

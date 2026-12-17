@@ -1,7 +1,6 @@
 {% extends "core/base.html" %}
 {% load ui %}
 {% block content %}
-{% include "core/_hint.html" with text="人员账户按人记钱：进账是贡献收益和分红，支出是社保公积金超额扣款和各类提取。在“明细账”里选人，页内直接看流水、录入提取或调整、冲正和导出。" %}
 {% include "core/_period.html" %}
 {% include "core/_account_tabs.html" %}
 {% if tab != 'detail' %}
@@ -31,7 +30,6 @@
     {% empty %}<tr><td colspan="99" class="empty">暂无人员</td></tr>{% endfor %}
     </tbody>
   </table></div>
-  <div class="card-footer text-secondary small">期末余额 = 期初余额 + 当期进账 − 当期支出；支出列显示支出金额（正数）。</div>
 </div>
 {% else %}
 {% if selected %}
@@ -92,7 +90,6 @@
     <tr class="total-row"><td colspan="3">本期合计 / 期末余额</td><td class="num">{{ in_total|money }}</td><td class="num">{{ out_total|money }}</td><td class="num">{{ closing|money }}</td>{% if can_edit %}<td class="col-actions"></td>{% endif %}</tr>
     </tbody>
   </table></div>
-  <div class="card-footer text-secondary small">余额 = 上一行余额 + 本期入 − 本期出；负数表示已预支。在上方“人员”里切换查看其他人。流水只增不改，录错可点该行的“冲正”。</div>
 </div>
 {% endif %}
 {% endblock %}
