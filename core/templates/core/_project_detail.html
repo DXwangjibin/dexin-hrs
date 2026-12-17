@@ -264,85 +264,84 @@
         </div>
       </div>
 
-      {# TAB5：分配规则（当前项目分配规则完整说明 + 每名成员的具体比例与计算口径） #}
+      {# TAB5：分配规则（只写当前项目涉及的因素，不涉及的不写） #}
       <div class="tab-pane fade" id="pd-rule-{{ u }}" role="tabpanel">
         <div class="card mb-3">
           <div class="card-header"><h3 class="card-title">分配规则：{{ p.rule.name }}</h3>
             <div class="card-subtitle ms-2">{{ p.code }} {{ p.name }} · {% if p.billing_mode == 'usage' %}随量·{{ p.get_usage_cycle_display }}{% else %}固定合同{% endif %}</div></div>
           <div class="card-body">
             <div class="row gy-3">
-              <div class="col-sm-6 col-lg-3">
+              <div class="col-sm-6 col-lg-{{ rule_card_col }}">
                 <div class="subheader">分配基数</div>
                 {% if p.billing_mode == 'usage' %}
-                <div>每期到账金额 × 100%</div>
-                <div class="text-secondary small">随量项目没有合同额，到账金额即分配基数（系数 {{ base_factor|pct }}）</div>
+                <div>每期到账金额</div>
+                <div class="text-secondary small">随量项目按当期到账全额计入</div>
                 {% else %}
                 <div>{{ p.base_amount|money }}</div>
-                <div class="text-secondary small">分配基数 = 合同额 {{ p.contract_amount|money }}{% if p.rule.deduct_intermediary %} − 居间费 {{ p.intermediary_fee|money }}{% endif %}；到账折算系数 {{ base_factor|pct }}</div>
+                <div class="text-secondary small">合同额{% if p.rule.deduct_intermediary and p.intermediary_fee %}扣除居间费 {{ p.intermediary_fee|money }}后{% endif %}{% if not base_factor_full %}，到账按 {{ base_factor|pct }} 折算{% endif %}</div>
                 {% endif %}
               </div>
-              <div class="col-sm-6 col-lg-3">
+              <div class="col-sm-6 col-lg-{{ rule_card_col }}">
                 <div class="subheader">全体股东比例</div>
                 <div>{{ p.rule.shareholder_ratio|pct }}</div>
-                <div class="text-secondary small">超出优先额度的分配基数 × 股东比例 → 股东池，季度扣固定费用后按持股份额分红</div>
+                <div class="text-secondary small">{% if priority_cap %}超出优先额度部分 × {{ p.rule.shareholder_ratio|pct }} → 股东池{% else %}分配基数 × {{ p.rule.shareholder_ratio|pct }} → 股东池{% endif %}，季度按持股分红</div>
               </div>
-              <div class="col-sm-6 col-lg-3">
+              {% if priority_cap %}
+              <div class="col-sm-6 col-lg-{{ rule_card_col }}">
                 <div class="subheader">优先贡献分配额度</div>
-                {% if priority_cap %}
                 <div>{{ priority_cap|money }}</div>
-                <div class="text-secondary small">已用 {{ priority_used|money }}，剩余 {{ priority_left|money }}；额度内回款全部归贡献收益、不扣人员工资</div>
-                {% else %}
-                <div class="text-secondary">未启用（0）</div>
-                <div class="text-secondary small">全部到账金额按比例机制分配</div>
-                {% endif %}
+                <div class="text-secondary small">已用 {{ priority_used|money }}，剩余 {{ priority_left|money }}；额度内全归贡献角色{% if rule_has_salary %}、不扣工资{% endif %}</div>
               </div>
-              <div class="col-sm-6 col-lg-3">
+              {% endif %}
+              {% if rule_has_salary %}
+              <div class="col-sm-6 col-lg-{{ rule_card_col }}">
                 <div class="subheader">项目人员工资</div>
                 <div>{{ salary_total|money }}</div>
-                <div class="text-secondary small">“含人员工资”的角色先扣除累计人员工资，余额再分给贡献人</div>
+                <div class="text-secondary small">含人员工资的角色先扣此累计数，余额再分给成员</div>
               </div>
+              {% endif %}
             </div>
 
             <hr>
 
-            <div class="subheader mb-2">计算规则</div>
-            <ol class="small text-secondary mb-0 ps-3 d-flex flex-column gap-2">
-              <li><b class="text-dark">到账折算分配基数</b>：每期到账金额 × 折算系数（固定合同 = (合同额 − 居间费) ÷ 合同额 = {{ base_factor|pct }}，居间费按到账比例摊到各期；随量项目 = 100%）。</li>
+            <div class="subheader mb-2">怎么算</div>
+            <ol class="small text-secondary mb-0 ps-3 d-flex flex-column gap-1">
+              <li><b class="text-dark">算基数</b>：{% if p.billing_mode == 'usage' %}每期到账金额全部计入分配基数。{% elif base_factor_full %}到账金额全部计入分配基数。{% else %}到账金额 × {{ base_factor|pct }} 计入分配基数{% if p.rule.deduct_intermediary and p.intermediary_fee %}（合同额已扣居间费 {{ p.intermediary_fee|money }}）{% endif %}。{% endif %}</li>
               {% if priority_cap %}
-              <li><b class="text-dark">优先贡献分配额度</b>：按项目累计回款先到先得，累计回款不超过 {{ priority_cap|money }} 的部分全部归贡献收益、不扣人员工资，按各角色比例<b class="text-dark">归一化</b>分给各角色；超出额度的部分按下述比例机制分配。</li>
-              <li><b class="text-dark">股东池</b>：超出优先额度的分配基数 × 全体股东比例 {{ p.rule.shareholder_ratio|pct }}；按季度汇总，扣除固定费用与留存后按合伙人持股份额分红。</li>
+              <li><b class="text-dark">优先额度</b>：累计回款 {{ priority_cap|money }} 以内全部归贡献角色{% if rule_has_salary %}（不扣人员工资）{% endif %}；超出部分 × 股东比例 {{ p.rule.shareholder_ratio|pct }} 进股东池，其余归贡献角色。</li>
               {% else %}
-              <li><b class="text-dark">股东池</b>：分配基数 × 全体股东比例 {{ p.rule.shareholder_ratio|pct }}；按季度汇总，扣除固定费用与留存后按合伙人持股份额分红。</li>
+              <li><b class="text-dark">股东池</b>：分配基数 × {{ p.rule.shareholder_ratio|pct }} 进股东池，其余归贡献角色。</li>
               {% endif %}
-              <li><b class="text-dark">贡献角色金额</b>：分配基数 × 各角色比例（见下表）。勾选“含人员工资”的角色，先扣除截至到账日累计登记的项目人员工资（当前登记合计 {{ salary_total|money }}），余额再分给该角色贡献人。</li>
-              <li><b class="text-dark">角色内分给成员</b>：按成员在本角色内的“角色内占比”拆分；已确认成员占比合计不足 100% 时按占比<b class="text-dark">归一化</b>分满（生效权重 = 本成员角色内占比 ÷ 该角色已确认成员占比合计）。未认领/未确认角色的金额：优先额度外部分并入股东池，优先额度内部分暂挂待认领。</li>
-              <li><b class="text-dark">取整与冲正</b>：金额四舍五入到分，误差计入同一分配顺序的最后一人，保证合计不变；后续调整按差额追加或冲回，不修改历史流水。</li>
+              <li><b class="text-dark">分给成员</b>：各角色按角色比例分得{% if rule_has_salary %}，含人员工资的角色先扣累计登记工资 {{ salary_total|money }}，余额再分{% endif %}；角色内按成员占比分，合计不足 100% 时按占比分满。</li>
+              {% if rule_has_unclaimed %}
+              <li><b class="text-dark">未认领的角色</b>：{% if priority_cap %}额度外部分并入股东池，额度内部分暂挂待认领{% else %}并入股东池{% endif %}。</li>
+              {% endif %}
             </ol>
           </div>
         </div>
 
         <div class="card mb-3">
           <div class="card-header"><h3 class="card-title">角色比例与成员</h3>
-            <div class="card-subtitle ms-2">规则 {{ p.rule.name }} 的贡献人角色配置及各角色已确认成员</div></div>
+            <div class="card-subtitle ms-2">角色比例与当前成员</div></div>
           <div class="table-responsive">
           <table class="table table-vcenter card-table">
-            <thead><tr><th>贡献人角色</th><th class="num">角色比例</th><th>含人员工资</th><th>已确认成员（角色内占比）</th><th class="num">占比合计</th><th>未分配说明</th></tr></thead>
+            <thead><tr><th>贡献人角色</th><th class="num">角色比例</th>{% if rule_has_salary %}<th>含人员工资</th>{% endif %}<th>已确认成员（角色内占比）</th><th class="num">占比合计</th><th>未分配说明</th></tr></thead>
             <tbody>
             {% for rr in rule_roles %}
             <tr>
               <td><b>{{ rr.role.name }}</b></td>
               <td class="num">{{ rr.role.ratio|pct }}</td>
-              <td>{% if rr.role.includes_salary %}<span class="badge bg-orange-lt">是</span>{% else %}<span class="badge bg-secondary-lt">否</span>{% endif %}</td>
-              <td>{% for m in rr.members %}{{ m.assignment.partner }} <span class="text-secondary">{{ m.assignment.percent|pct }}</span>{% if not forloop.last %}、{% endif %}{% empty %}<span class="text-secondary">暂无已确认成员</span>{% endfor %}</td>
+              {% if rule_has_salary %}<td>{% if rr.role.includes_salary %}<span class="badge bg-orange-lt">是</span>{% else %}<span class="badge bg-secondary-lt">否</span>{% endif %}</td>{% endif %}
+              <td>{% for m in rr.members %}{{ m.assignment.partner }} <span class="text-secondary">{{ m.assignment.percent|pct }}</span>{% if not forloop.last %}、{% endif %}{% empty %}<span class="text-secondary">暂无成员</span>{% endfor %}</td>
               <td class="num">{{ rr.used|pct }}</td>
               <td class="text-secondary small">
-                {% if not rr.members %}角色未分配：额度外并入股东池，额度内暂挂待认领
-                {% elif rr.unassigned > 0 %}已确认合计不足 100%，按占比归一化分满
-                {% else %}按角色内占比分配{% endif %}
-                {% if rr.pending_count %}；另有 {{ rr.pending_count }} 条申请待审批{% endif %}
+                {% if not rr.members %}未认领{% if priority_cap %}：额度外入股东池、额度内暂挂{% else %}：并入股东池{% endif %}
+                {% elif rr.unassigned > 0 %}未分满，按占比分满
+                {% else %}按占比分配{% endif %}
+                {% if rr.pending_count %}；{{ rr.pending_count }} 条待审批{% endif %}
               </td>
             </tr>
-            {% empty %}<tr><td colspan="6" class="empty">该规则还没有配置贡献角色</td></tr>{% endfor %}
+            {% empty %}<tr><td colspan="{% if rule_has_salary %}6{% else %}5{% endif %}" class="empty">该规则还没有配置贡献角色</td></tr>{% endfor %}
             </tbody>
           </table>
           </div>
@@ -350,7 +349,7 @@
 
         <div class="card">
           <div class="card-header"><h3 class="card-title">成员分配比例与合同预期</h3>
-            <div class="card-subtitle ms-2">{% if p.billing_mode == 'usage' %}随量项目按每期到账金额即时分配{% else %}按合同额全部回款的预期口径，不扣人员工资{% endif %}</div></div>
+            <div class="card-subtitle ms-2">{% if p.billing_mode == 'usage' %}按每期到账即时分配{% else %}按合同额全部回款的预期{% endif %}</div></div>
           <div class="table-responsive">
           <table class="table table-vcenter card-table">
             <thead><tr><th>成员</th><th>角色</th><th class="num">角色内占比</th><th class="num">生效权重</th><th class="num">角色比例</th>{% if p.billing_mode != 'usage' %}<th class="num">占分配基数比例</th><th class="num">合同预期分得</th>{% endif %}</tr></thead>
@@ -373,9 +372,9 @@
           </div>
           <div class="card-footer text-secondary small">
             {% if p.billing_mode == 'usage' %}
-            随量项目无合同额：成员每期分得 = 当期到账金额 × 角色比例 × 生效权重；含人员工资的角色先扣累计工资再分，优先额度内不扣工资。
+            每期分得 = 当期到账 × 角色比例 × 生效权重{% if rule_has_salary %}（含人员工资角色先扣累计工资）{% endif %}。
             {% else %}
-            生效权重 = 角色内占比 ÷ 该角色已确认成员占比合计；无优先额度时占分配基数比例 = 角色比例 × 生效权重。有优先贡献分配额度时，额度内按角色比例归一化、额度外按角色比例直乘，上表按合同额全部回款并含优先额度的预期口径计算；实际到账分配时“含人员工资”角色先扣累计工资，金额以实际到账为准。
+            生效权重 = 角色内占比 ÷ 角色已确认成员占比合计；上表按合同额全部回款预期，实际以到账为准{% if rule_has_salary %}（含人员工资角色先扣累计工资）{% endif %}。
             {% endif %}
           </div>
         </div>

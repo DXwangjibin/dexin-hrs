@@ -97,8 +97,9 @@ def project_detail_ctx(request, project):
     confirmed = list(project.assignments.filter(status=S.CONFIRMED).select_related("role", "partner").order_by("id"))
     pending_list = list(project.assignments.filter(status=S.PENDING).select_related("role", "partner"))
     share_map = {x["assignment"].pk: x for x in svc.assignment_shares(project)}
+    roles_list = list(project.rule.roles.all().order_by("id"))
     rule_roles, rule_members = [], []
-    for role in project.rule.roles.all().order_by("id"):
+    for role in roles_list:
         members = [a for a in confirmed if a.role_id == role.id]
         used = sum((a.percent for a in members), Decimal(0))
         rows = []
@@ -134,6 +135,11 @@ def project_detail_ctx(request, project):
         "roles": project.rule.roles.all(),
         "salaries": salaries, "salary_total": salary_total, "base_factor": base_factor,
         "rule_roles": rule_roles, "rule_members": rule_members,
+        # 分配规则说明只写当前项目涉及的因素（不涉及人员工资/额度时不显示）
+        "rule_has_salary": any(r.includes_salary for r in roles_list),
+        "rule_has_unclaimed": any(not rr["members"] for rr in rule_roles),
+        "base_factor_full": base_factor == 1,
+        "rule_card_col": 12 // (2 + (1 if cap else 0) + (1 if any(r.includes_salary for r in roles_list) else 0)),
         "sync_logs": list(project.usage_sync_logs.all()[:10]),
         "can_manage": bool(can_edit(request.user) or (me and project.initiator_id == me.id)),
         "any_locked": any(r["locked"] for r in report["stages"]),
