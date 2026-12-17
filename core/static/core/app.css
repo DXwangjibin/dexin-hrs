@@ -57,7 +57,7 @@ body { font-feature-settings: "tnum"; color: var(--ink); }
 /* 一级组头 */
 .side-head {
   display: flex; align-items: center; gap: .65rem; width: auto;
-  color: rgba(255,255,255,.68); text-decoration: none; cursor: pointer;
+  color: rgba(255,255,255,.72); text-decoration: none; cursor: pointer;
   font-size: .875rem; font-weight: 600; letter-spacing: .02em;
   padding: .5rem .8rem; margin: 2px .75rem; border-radius: 8px;
   transition: background .15s ease, color .15s ease;
@@ -72,43 +72,44 @@ body { font-feature-settings: "tnum"; color: var(--ink); }
 }
 .side-caret { margin-left: auto; display: inline-flex; opacity: .55; transition: transform .2s ease; }
 .side-head[aria-expanded="true"] .side-caret { transform: rotate(90deg); }
-/* 当前所在分组：组头点亮（单一主指示：徽章变主题蓝 + 轻蓝底） */
+/* 当前所在分组：组头只保留蓝色徽章 + 白色标题 + 极浅底色，主视觉让给二级选中项 */
 .side-group.active > .side-head,
-.side-group.active > .side-head-plain { color: #fff; background: rgba(76,141,255,.12); }
+.side-group.active > .side-head-plain { color: #fff; background: rgba(255,255,255,.05); }
 .side-group.active > .side-head .side-ico,
 .side-group.active > .side-head-plain .side-ico { background: var(--tblr-primary); color: #fff; }
 /* 单子项分组（我的）：组头不可折叠，仅作分组标识 */
 .side-head-plain {
   display: flex; align-items: center; gap: .65rem;
-  color: rgba(255,255,255,.68); font-size: .875rem; font-weight: 600; letter-spacing: .02em;
+  color: rgba(255,255,255,.72); font-size: .875rem; font-weight: 600; letter-spacing: .02em;
   padding: .5rem .8rem; margin: 2px .75rem; border-radius: 8px;
   transition: background .15s ease, color .15s ease;
 }
 
-/* 二级条目：引导线 + 悬停/选中态（选中只保留浅蓝底 + 左侧蓝条） */
-.side-body { position: relative; padding: 1px 0 4px; }
+/* 二级条目：引导线 + 悬停/选中态。
+   统一对齐网格：引导线（2.42rem）正对组头图标徽章中心；胶囊左缘在其右 10px；
+   胶囊左内边距使子项图标左缘与组头标题文字左缘对齐（同一条竖线）。 */
+.side-body { position: relative; padding: 4px 0 6px; }
 .side-body::before {
-  content: ""; position: absolute; left: 1.85rem; top: 0; bottom: 6px;
-  width: 1px; background: rgba(255,255,255,.12);
+  content: ""; position: absolute; left: 2.42rem; top: 5px; bottom: 7px;
+  width: 1px; background: rgba(255,255,255,.14);
 }
 .side-link {
   position: relative; display: flex; align-items: center; gap: .55rem;
-  color: rgba(255,255,255,.62); text-decoration: none;
+  color: rgba(255,255,255,.72); text-decoration: none;
   font-size: .845rem; line-height: 1.35;
-  /* 左边缘放在竖向引导线（1.85rem）右侧：悬停/选中底色与左侧蓝条不越过竖线；
-     文字总缩进保持 2.05rem + 1.5rem = 3.55rem（与旧版 1.1rem + 2.45rem 一致） */
-  padding: .4rem .85rem .4rem 1.5rem; margin: 1px .6rem 1px 2.05rem;
-  /* 宽度随文字收紧：悬停/选中胶囊右侧不再拖出整行空白 */
-  width: fit-content; max-width: 100%;
+  padding: .4rem .85rem .4rem .875rem; margin: 1px .75rem 1px 3.05rem;
+  width: fit-content; max-width: calc(100% - 3.8rem);
   border-radius: 6px; transition: background .15s ease, color .15s ease;
 }
-.side-link .icon { flex: none; opacity: .7; transition: opacity .15s ease; }
+.side-link .icon { flex: none; opacity: .85; transition: opacity .15s ease; }
 .side-link:hover { color: #fff; background: rgba(255,255,255,.06); }
 .side-link:hover .icon { opacity: 1; }
 .side-link:focus-visible { outline: 2px solid rgba(76,141,255,.6); outline-offset: -2px; }
-.side-link.active {
-  color: #fff; font-weight: 600; background: rgba(76,141,255,.18);
-  box-shadow: inset 2px 0 0 #4c8dff;
+.side-link.active { color: #fff; font-weight: 600; background: rgba(76,141,255,.16); }
+/* 选中左侧蓝条用独立小圆角条（不再用 inset 阴影，避免沿胶囊圆角弯成月牙） */
+.side-link.active::before {
+  content: ""; position: absolute; left: 0; top: 7px; bottom: 7px;
+  width: 3px; border-radius: 3px; background: #4c8dff;
 }
 .side-link.active .icon { opacity: 1; color: #8ab4ff; }
 
