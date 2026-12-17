@@ -461,3 +461,23 @@ body { font-feature-settings: "tnum"; color: var(--ink); }
 @media (max-width: 575.98px) {
   .members-add-row { grid-template-columns: 1fr; }
 }
+
+/* 分配规则描述引擎（三层叙述）：比例条 + ①②③步骤 + 每100元去向 */
+.rule-split { margin-bottom: 1rem; }
+.rule-split-bar { display: flex; height: 10px; border-radius: 5px; overflow: hidden; background: #eef1f6; }
+.rule-split-seg.seg-1 { background: #2f6fed; }
+.rule-split-seg.seg-2 { background: #94a3b8; }
+.rule-split-legend { display: flex; flex-wrap: wrap; gap: 1.25rem; margin-top: .5rem; font-size: .875rem; }
+.rule-split-item { color: var(--tblr-secondary-color, #64748b); }
+.rule-dot { display: inline-block; width: 8px; height: 8px; border-radius: 50%; margin-right: .35rem; vertical-align: middle; }
+.rule-dot.dot-1 { background: #2f6fed; }
+.rule-dot.dot-2 { background: #94a3b8; }
+.rule-steps { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: .75rem; }
+.rule-step { border: 1px solid var(--tblr-border-color); border-radius: var(--tblr-border-radius); padding: .75rem .9rem; background: #fafbfd; }
+.rule-step-head { display: flex; align-items: center; gap: .5rem; margin-bottom: .35rem; }
+.rule-step-no { display: inline-flex; align-items: center; justify-content: center; width: 1.5rem; height: 1.5rem; border-radius: 50%; background: #e3edff; color: #2f6fed; font-weight: 700; font-size: .95rem; flex: none; }
+.rule-step-lines { margin: 0; padding-left: 1.1rem; color: var(--tblr-secondary-color, #64748b); font-size: .875rem; line-height: 1.65; }
+.rule-step-lines li + li { margin-top: .15rem; }
+.rule-per100 { margin-top: 1rem; padding-top: .75rem; border-top: 1px dashed var(--tblr-border-color); display: flex; flex-wrap: wrap; gap: .5rem .75rem; align-items: center; font-size: .875rem; }
+.rule-per100-item { background: #eef4ff; color: #1d4ed8; border-radius: 4px; padding: .1rem .5rem; }
+.rule-per100-item b { font-weight: 700; }

@@ -264,59 +264,37 @@
         </div>
       </div>
 
-      {# TAB5：分配规则（只写当前项目涉及的因素，不涉及的不写） #}
+      {# TAB5：分配规则（描述引擎 rule_digest 生成的三层叙述：基数→贡献人/全体股东→角色→成员） #}
       <div class="tab-pane fade" id="pd-rule-{{ u }}" role="tabpanel">
         <div class="card mb-3">
           <div class="card-header"><h3 class="card-title">分配规则：{{ p.rule.name }}</h3>
             <div class="card-subtitle ms-2">{{ p.code }} {{ p.name }} · {% if p.billing_mode == 'usage' %}随量·{{ p.get_usage_cycle_display }}{% else %}固定合同{% endif %}</div></div>
           <div class="card-body">
-            <div class="row gy-3">
-              <div class="col-sm-6 col-lg-{{ rule_card_col }}">
-                <div class="subheader">分配基数</div>
-                {% if p.billing_mode == 'usage' %}
-                <div>每期到账金额</div>
-                <div class="text-secondary small">随量项目按当期到账全额计入</div>
-                {% else %}
-                <div>{{ p.base_amount|money }}</div>
-                <div class="text-secondary small">合同额{% if p.rule.deduct_intermediary and p.intermediary_fee %}扣除居间费 {{ p.intermediary_fee|money }}后{% endif %}{% if not base_factor_full %}，到账按 {{ base_factor|pct }} 折算{% endif %}</div>
-                {% endif %}
+            {% with d=rule_digest %}
+            <div class="rule-split">
+              <div class="rule-split-bar" role="img" aria-label="贡献人 {{ d.contrib_pct }}，全体股东 {{ d.company_pct }}">
+                {% for seg in d.split %}<span class="rule-split-seg seg-{{ forloop.counter }}" style="width:{{ seg.pct }}%"></span>{% endfor %}
               </div>
-              <div class="col-sm-6 col-lg-{{ rule_card_col }}">
-                <div class="subheader">全体股东比例</div>
-                <div>{{ p.rule.shareholder_ratio|pct }}</div>
-                <div class="text-secondary small">{% if priority_cap %}超出优先额度部分 × {{ p.rule.shareholder_ratio|pct }} → 股东池{% else %}分配基数 × {{ p.rule.shareholder_ratio|pct }} → 股东池{% endif %}，季度按持股分红</div>
+              <div class="rule-split-legend">
+                {% for seg in d.split %}<span class="rule-split-item"><i class="rule-dot dot-{{ forloop.counter }}"></i>{{ seg.label }} <b>{{ seg.text }}</b></span>{% endfor %}
               </div>
-              {% if priority_cap %}
-              <div class="col-sm-6 col-lg-{{ rule_card_col }}">
-                <div class="subheader">优先贡献分配额度</div>
-                <div>{{ priority_cap|money }}</div>
-                <div class="text-secondary small">已用 {{ priority_used|money }}，剩余 {{ priority_left|money }}；额度内全归贡献角色{% if rule_has_salary %}、不扣工资{% endif %}</div>
-              </div>
-              {% endif %}
-              {% if rule_has_salary %}
-              <div class="col-sm-6 col-lg-{{ rule_card_col }}">
-                <div class="subheader">项目人员工资</div>
-                <div>{{ salary_total|money }}</div>
-                <div class="text-secondary small">含人员工资的角色先扣此累计数，余额再分给成员</div>
-              </div>
-              {% endif %}
             </div>
 
-            <hr>
-
-            <div class="subheader mb-2">怎么算</div>
-            <ol class="small text-secondary mb-0 ps-3 d-flex flex-column gap-1">
-              <li><b class="text-dark">算基数</b>：{% if p.billing_mode == 'usage' %}每期到账金额全部计入分配基数。{% elif base_factor_full %}到账金额全部计入分配基数。{% else %}到账金额 × {{ base_factor|pct }} 计入分配基数{% if p.rule.deduct_intermediary and p.intermediary_fee %}（合同额已扣居间费 {{ p.intermediary_fee|money }}）{% endif %}。{% endif %}</li>
-              {% if priority_cap %}
-              <li><b class="text-dark">优先额度</b>：累计回款 {{ priority_cap|money }} 以内全部归贡献角色{% if rule_has_salary %}（不扣人员工资）{% endif %}；超出部分 × 股东比例 {{ p.rule.shareholder_ratio|pct }} 进股东池，其余归贡献角色。</li>
-              {% else %}
-              <li><b class="text-dark">股东池</b>：分配基数 × {{ p.rule.shareholder_ratio|pct }} 进股东池，其余归贡献角色。</li>
-              {% endif %}
-              <li><b class="text-dark">分给成员</b>：各角色按角色比例分得{% if rule_has_salary %}，含人员工资的角色先扣累计登记工资 {{ salary_total|money }}，余额再分{% endif %}；角色内按成员占比分，合计不足 100% 时按占比分满。</li>
-              {% if rule_has_unclaimed %}
-              <li><b class="text-dark">未认领的角色</b>：{% if priority_cap %}额度外部分并入股东池，额度内部分暂挂待认领{% else %}并入股东池{% endif %}。</li>
-              {% endif %}
+            <ol class="rule-steps">
+              {% for st in d.steps %}
+              <li class="rule-step">
+                <div class="rule-step-head"><span class="rule-step-no">{{ st.no }}</span><b>{{ st.title }}</b></div>
+                <ul class="rule-step-lines">{% for line in st.lines %}<li>{{ line }}</li>{% endfor %}</ul>
+              </li>
+              {% endfor %}
             </ol>
+
+            <div class="rule-per100">
+              <span class="text-secondary">{{ d.per_100.prefix }}</span>
+              {% for it in d.per_100.items %}<span class="rule-per100-item">{{ it.who }} <b>{{ it.amount }}</b></span>{% endfor %}
+            </div>
+            {% for note in d.notes %}<div class="text-secondary small mt-1">{{ note }}</div>{% endfor %}
+            {% endwith %}
           </div>
         </div>
 

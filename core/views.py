@@ -22,6 +22,7 @@ from django.views import View
 
 from . import forms as f
 from . import models as m
+from . import rule_desc
 from . import services as svc
 from . import usage_sync
 from .access import (EditPageGuard, MENU_GROUPS, OWN, allowed_menus, can_edit, default_menus, first_allowed_menu,
@@ -135,6 +136,8 @@ def project_detail_ctx(request, project):
         "roles": project.rule.roles.all(),
         "salaries": salaries, "salary_total": salary_total, "base_factor": base_factor,
         "rule_roles": rule_roles, "rule_members": rule_members,
+        # 三层分配规则叙述（分配基数→贡献人/公司→角色→成员），描述引擎统一生成
+        "rule_digest": rule_desc.describe_project(project, assignments=confirmed, salary_total=salary_total),
         # 分配规则说明只写当前项目涉及的因素（不涉及人员工资/额度时不显示）
         "rule_has_salary": any(r.includes_salary for r in roles_list),
         "rule_has_unclaimed": any(not rr["members"] for rr in rule_roles),
