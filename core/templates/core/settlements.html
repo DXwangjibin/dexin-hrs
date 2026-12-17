@@ -28,7 +28,7 @@
   <div class="col"><div class="card card-sm kpi"><div class="card-body">
     <div class="subheader mb-1">固定费用</div>
     <div class="h1">{{ preview.expenses|money }}</div>
-    <div class="text-secondary small text-truncate" title="本季公司列支费用">本季公司列支费用</div>
+    <div class="text-secondary small text-truncate" title="已落库的固定费用（手工费用 + 已计提社保公积金）；未计提的月份不会自动计入，需先在「固定费用」页按月计提">已落库费用（未计提月份不计入）</div>
   </div></div></div>
   <div class="col"><div class="card card-sm kpi"><div class="card-body">
     <div class="subheader mb-1">季度结余</div>
@@ -73,7 +73,7 @@
         <div class="modal-body">
           <div class="mb-2">{{ preview.year }}Q{{ preview.quarter }}：股东池 <b>{{ preview.pool|money }}</b> − 固定费用 <b>{{ preview.expenses|money }}</b>
             = 结余 <b>{{ preview.result|money }}</b>；公司保留 <b>{{ preview.retained|money }}</b>；最终可分配 <b>{{ preview.distributed|money }}</b>。</div>
-          <div class="text-secondary small">确认后：公司账户出账、各股东个人账户入账（按股权比例）；本季到账与固定费用锁定，修改需先冲正。</div>
+          <div class="text-secondary small">确认后：公司账户出账、各股东个人账户入账（按股权比例）；本季到账与固定费用锁定，修改需先冲正。固定费用只含已落库数据，未计提社保公积金的月份不会自动计入（先到「固定费用」页按月计提）。</div>
         </div>
         <div class="modal-footer">
           <button type="button" class="btn" data-bs-dismiss="modal">取消</button>

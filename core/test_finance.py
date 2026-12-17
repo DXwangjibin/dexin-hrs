@@ -53,8 +53,8 @@ class FinanceViewTest(TestCase):
                                     received_amount=D("40000"), received_date=dt.date(2026, 8, 1))
         self.client.post(reverse("settlements"), {"action": "settle", "year": 2026, "quarter": 3})
         st = DividendSettlement.objects.get(year=2026, quarter=3)
-        # 结算时自动生成 Q3 三个月社保：每月 9360
-        self.assertEqual(st.expenses, D("28080.00"))
+        # 固定费用只取已落库数据：Q3 未做月度计提，社保公积金不计入（需先在固定费用页逐月计提）
+        self.assertEqual(st.expenses, D("0.00"))
         self.client.post(reverse("settlements"), {"action": "reverse", "pk": st.pk})
         st.refresh_from_db()
         self.assertTrue(st.reversed)
@@ -270,7 +270,7 @@ class SettledQuarterLockTest(TestCase):
         form, fs = self._rule_forms(shareholder_ratio=D("1"))
         self.assertFalse(form.is_valid())
         self.assertIn("已分红结算", str(form.non_field_errors()))
-        form, fs = self._rule_forms(**{f"roles-0-ratio": D("0.01")})
+        form, fs = self._rule_forms(**{"roles-0-ratio": D("0.01")})
         self.assertTrue(form.is_valid(), form.errors)
         self.assertFalse(fs.is_valid())
         self.assertIn("已分红结算", str(fs.non_form_errors()))
@@ -301,13 +301,13 @@ class P2RegressionTest(TestCase):
         self.assertEqual({e.date for e in m.CompanyEntry.objects.filter(settlement=st)}, {dt.date(2026, 6, 30)})
 
     def test_preview_does_not_write_and_matches_settlement(self):
-        """预览是 GET 请求，不写库；预览的固定费用与正式结算一致。"""
+        """预览是 GET 请求，不写库；固定费用只查已落库数据（不做现算），预览与结算一致。"""
         n = m.FixedExpense.objects.count()
         r = self.client.get(reverse("settlements"), {"year": 2026, "quarter": 3, "preview": 1})
-        self.assertEqual(r.context["preview"]["expenses"], D("28080.00"))
+        self.assertEqual(r.context["preview"]["expenses"], D("0.00"))
         self.assertEqual(m.FixedExpense.objects.count(), n)
         self.client.post(reverse("settlements"), {"action": "settle", "year": 2026, "quarter": 3})
-        self.assertEqual(DividendSettlement.objects.get(year=2026, quarter=3).expenses, D("28080.00"))
+        self.assertEqual(DividendSettlement.objects.get(year=2026, quarter=3).expenses, D("0.00"))
 
     def test_departed_partner_stays_in_reports(self):
         """离职人员仍在项目分工里时，收益报表要列出并计入合计。"""

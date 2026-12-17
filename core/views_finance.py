@@ -9,7 +9,6 @@ from decimal import Decimal, InvalidOperation
 from django import forms
 from django.contrib import messages
 from django.contrib.auth.mixins import LoginRequiredMixin
-from django.db import transaction
 from django.db.models import Sum
 from django.http import HttpResponseForbidden
 from django.shortcuts import get_object_or_404, redirect, render
@@ -17,7 +16,6 @@ from django.urls import reverse
 from django.views import View
 
 from . import excel
-from . import forms as core_forms
 from . import mailer
 from . import models as m
 from . import services as svc
@@ -109,10 +107,9 @@ class SettlementPage(LoginRequiredMixin, EditPageGuard, View):
                 return redirect(back)
             retained, _ = self._retained(request)
             try:
-                with transaction.atomic():
-                    for month in range(3 * quarter - 2, 3 * quarter + 1):
-                        svc.post_monthly_social(year, month)
-                    st = svc.settle_quarter(year, quarter, retained=retained)
+                # 固定费用只取已落库数据（手工费用 + 已计提社保公积金），不做任何现算；
+                # 未计提的月份不会自动补提——需先在「固定费用」页按月计提，预览即所得。
+                st = svc.settle_quarter(year, quarter, retained=retained)
             except ValueError as e:
                 messages.error(request, str(e))
             else:

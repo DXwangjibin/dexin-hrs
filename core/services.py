@@ -256,25 +256,14 @@ def quarter_pool(year: int, quarter: int) -> Decimal:
     return sum((stage_breakdown(s).shareholder_pool for s in stages), ZERO)
 
 
-def quarter_expenses(year: int, quarter: int, live: bool = False) -> Decimal:
-    """本季固定费用合计。
+def quarter_expenses(year: int, quarter: int) -> Decimal:
+    """本季固定费用合计：只统计已落库数据（手工录入的费用 + 已做月度计提的社保公积金）。
 
-    live=True 用于结算前的预览：尚未结算的月份，公司列支的社保公积金按当前在册人员现算，
-    不写库（确认结算时才由 post_monthly_social 正式生成）。
+    未做月度计提的月份不计入（计提在「固定费用」页按月执行后才生成费用），
+    与结算确认（settle_quarter）取数口径完全一致，预览即所得。
     """
     start, end = quarter_range(year, quarter)
-    qs = FixedExpense.objects.filter(date__range=(start, end))
-    if not live:
-        return q2(qs.aggregate(s=Sum("amount"))["s"] or ZERO)
-    total = qs.filter(auto=False).aggregate(s=Sum("amount"))["s"] or ZERO
-    for month in range(3 * quarter - 2, 3 * quarter + 1):
-        date = dt.date(year, month, 1)
-        if quarter_settled(date):
-            total += qs.filter(date=date, auto=True).aggregate(s=Sum("amount"))["s"] or ZERO
-        else:
-            social, fund, _ = monthly_social_amounts()
-            total += social + fund
-    return q2(total)
+    return q2(FixedExpense.objects.filter(date__range=(start, end)).aggregate(s=Sum("amount"))["s"] or ZERO)
 
 
 def _dividend_partners():
@@ -662,7 +651,7 @@ def preview_quarter(year: int, quarter: int, retained: Decimal | None = None) ->
                 "shares": shares, "company_before": company_balance(quarter_range(year, quarter)[1])
                 + st.company_covered - st.retained}
     _, end = quarter_range(year, quarter)
-    pool, expenses = quarter_pool(year, quarter), quarter_expenses(year, quarter, live=True)
+    pool, expenses = quarter_pool(year, quarter), quarter_expenses(year, quarter)
     result = pool - expenses
     covered = ZERO
     if result > 0:
