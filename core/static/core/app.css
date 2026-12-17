@@ -285,7 +285,6 @@ body { font-feature-settings: "tnum"; color: var(--ink); }
 .report-table thead .col-me { color: var(--tblr-primary); }
 .report-table tr.row-me td { background: rgba(31,91,214,.07); }
 .report-table.no-mine .col-me, .report-table.no-mine tr.row-me td { background: inherit; }
-.report-table tr.subtotal-row td { background: #f2f5fa; }
 .report-table td { padding-top: .5rem; padding-bottom: .5rem; }
 
 /* 报告风格：合伙人个人主页 */
@@ -387,12 +386,20 @@ body { font-feature-settings: "tnum"; color: var(--ink); }
 .modal-dialog-scrollable:has(.card-header-tabs) > .card > .modal-body {
   flex: 1 1 auto; min-height: 0; overflow-y: auto;
 }
-/* 面板弹窗（#panelModalContent > 面板卡片）同样铺满并让卡片体滚动 */
-.modal-dialog-scrollable:has(.card-header-tabs) > .modal-content > .card {
+/* 面板弹窗（#panelModalContent > 面板卡片）铺满对话框：卡片头固定，卡片体/表单滚动。
+   覆盖带页签与不带页签的面板——「编辑项目」面板是卡片头 + form（内含多个 card-body、
+   阶段明细子卡与保存按钮行），必须让 form 本身滚动，否则弹窗被裁掉、保存按钮够不着 */
+.modal-dialog-scrollable > .modal-content {
+  display: flex; flex-direction: column;
+  width: 100%; height: 100%; min-height: 0;
+}
+.modal-dialog-scrollable > .modal-content > .card {
   display: flex; flex-direction: column;
   flex: 1 1 auto; min-height: 0;
 }
-.modal-dialog-scrollable:has(.card-header-tabs) > .modal-content > .card > .card-body {
+.modal-dialog-scrollable > .modal-content > .card > .card-header { flex: 0 0 auto; }
+.modal-dialog-scrollable > .modal-content > .card > .card-body,
+.modal-dialog-scrollable > .modal-content > .card > form {
   flex: 1 1 auto; min-height: 0; overflow-y: auto;
 }
 
