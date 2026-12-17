@@ -97,7 +97,9 @@ body { font-feature-settings: "tnum"; color: var(--ink); }
   font-size: .845rem; line-height: 1.35;
   /* 左边缘放在竖向引导线（1.85rem）右侧：悬停/选中底色与左侧蓝条不越过竖线；
      文字总缩进保持 2.05rem + 1.5rem = 3.55rem（与旧版 1.1rem + 2.45rem 一致） */
-  padding: .4rem .75rem .4rem 1.5rem; margin: 1px .6rem 1px 2.05rem;
+  padding: .4rem .85rem .4rem 1.5rem; margin: 1px .6rem 1px 2.05rem;
+  /* 宽度随文字收紧：悬停/选中胶囊右侧不再拖出整行空白 */
+  width: fit-content; max-width: 100%;
   border-radius: 6px; transition: background .15s ease, color .15s ease;
 }
 .side-link .icon { flex: none; opacity: .7; transition: opacity .15s ease; }
