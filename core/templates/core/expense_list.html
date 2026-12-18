@@ -37,8 +37,8 @@
       <button class="btn btn-primary btn-sm">{% icon 'search' 16 %}查询</button>
     </form>
     <div class="d-flex gap-1 align-items-center flex-shrink-0">
-      {% if can_edit %}<button class="btn btn-primary btn-sm" data-bs-toggle="modal" data-bs-target="#social-modal">{% icon 'refresh' 16 %}计提社保</button>{% endif %}
-      {% if can_edit %}<a class="btn btn-primary btn-sm" href="?panel=new">{% icon 'plus' 16 %}新增费用</a>{% endif %}
+      <button class="btn btn-primary btn-sm" data-bs-toggle="modal" data-bs-target="#social-modal">{% icon 'refresh' 16 %}计提社保</button>
+      <a class="btn btn-primary btn-sm" href="?panel=new">{% icon 'plus' 16 %}新增费用</a>
     </div>
   </div>
   <div class="table-responsive">
@@ -54,14 +54,12 @@
       <td class="text-secondary">{{ e.note }}</td>
       <td>{% if e.auto %}<span class="badge bg-secondary-lt">系统生成</span>{% else %}否{% endif %}</td>
       <td class="text-end text-nowrap col-actions">
-        {% if can_edit %}
-          {% if r.locked %}<span class="badge bg-secondary-lt">{{ r.locked }}</span>
-          {% else %}
-          <a class="btn btn-sm" href="?panel=edit&amp;pk={{ e.pk }}">{% icon 'edit' 16 %}编辑</a>
-          <form method="post" class="d-inline" onsubmit="return confirm('确定删除这笔费用？此操作不能撤销。')">{% csrf_token %}
-            <input type="hidden" name="action" value="delete"><input type="hidden" name="pk" value="{{ e.pk }}">
-            <button class="btn btn-sm btn-outline-danger">{% icon 'trash' 16 %}删除</button></form>
-          {% endif %}
+        {% if r.locked %}<span class="badge bg-secondary-lt">{{ r.locked }}</span>
+        {% else %}
+        <a class="btn btn-sm" href="?panel=edit&amp;pk={{ e.pk }}">{% icon 'edit' 16 %}编辑</a>
+        <form method="post" class="d-inline" onsubmit="return confirm('确定删除这笔费用？此操作不能撤销。')">{% csrf_token %}
+          <input type="hidden" name="action" value="delete"><input type="hidden" name="pk" value="{{ e.pk }}">
+          <button class="btn btn-sm btn-outline-danger">{% icon 'trash' 16 %}删除</button></form>
         {% endif %}
       </td>
     </tr>
@@ -71,7 +69,6 @@
   </div>
 </div>
 
-{% if can_edit %}
 <div class="modal modal-blur fade" id="social-modal" tabindex="-1" aria-hidden="true">
   <div class="modal-dialog modal-sm modal-dialog-centered" role="document">
     <div class="card">
@@ -91,5 +88,4 @@
     </div>
   </div>
 </div>
-{% endif %}
 {% endblock %}

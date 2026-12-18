@@ -22,6 +22,7 @@ urlpatterns = [
     path("accounts/company/view/", v.CompanyViewPage.as_view(), name="company_view"),
     path("accounts/projects/", v.ProjectAccounts.as_view(), name="project_accounts"),
     path("accounts/", fv.AccountPage.as_view(), name="account_list"),
+    path("accounts/view/", fv.AccountViewPage.as_view(), name="account_view"),
 
     # 结算
     path("settlement/monthly/", fv.MonthlySettlement.as_view(), name="monthly_settlement"),

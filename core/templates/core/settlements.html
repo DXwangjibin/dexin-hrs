@@ -5,14 +5,14 @@
   <span class="text-secondary">年</span><input name="year" type="number" class="form-control form-control-sm" value="{{ year }}" style="width:90px">
   <span class="text-secondary">季度</span>
   <select name="quarter" class="form-select form-select-sm" style="width:auto">{% for q in "1234" %}<option value="{{ q }}" {% if q == quarter|stringformat:"d" %}selected{% endif %}>Q{{ q }}</option>{% endfor %}</select>
-  {% if not settled and can_edit %}
+  {% if not settled and not readonly %}
     <span class="text-secondary">公司保留</span>
     <input name="retained" type="number" step="0.01" min="0" class="form-control form-control-sm" value="{{ retained_value }}" style="width:130px" placeholder="GP 录入">
   {% endif %}
   <button class="btn btn-primary btn-sm" name="preview" value="1">{% icon 'search' 16 %}重算</button>
   {% if settled %}<span class="badge bg-green-lt">已结算</span>{% else %}<span class="badge bg-yellow-lt">未结算</span>{% endif %}
   <div class="d-flex gap-1 align-items-center ms-auto">
-    {% if can_edit and preview and not settled %}
+    {% if not readonly and preview and not settled %}
       <button type="button" class="btn btn-primary btn-sm" data-bs-toggle="modal" data-bs-target="#settle-modal">{% icon 'check' 16 %}确认分红</button>
     {% endif %}
   </div>
@@ -60,7 +60,7 @@
   <div class="card-footer text-secondary small">公司账户余额（结算前）{{ preview.company_before|money }}{% if preview.company_covered %}；本季弥补前期亏损 {{ preview.company_covered|money }}（入公司账户）{% endif %}。确认分红后：弥补亏损入公司账户、各股东个人账户入账；本季到账与固定费用锁定，修改需先冲正。</div>
 </div>
 
-{% if can_edit and not settled %}
+{% if not readonly and not settled %}
 <div class="modal modal-blur fade" id="settle-modal" tabindex="-1" aria-hidden="true">
   <div class="modal-dialog modal-sm modal-dialog-centered" role="document">
     <div class="card">

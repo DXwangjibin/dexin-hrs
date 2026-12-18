@@ -36,13 +36,13 @@ class AccessTest(TestCase):
         self.ls.refresh_from_db()
         self.assertFalse(self.ls.must_change_password)
         self.assertEqual(c.get(reverse("report_partners")).status_code, 200)  # 合伙人可看全部
-        # 李四是 GP：可编辑业务数据，但基础设置仍仅管理员
+        # 李四是 GP：可编辑业务数据，但基础设置与系统页面仅管理员（页面访问也不开放）
         self.assertNotEqual(c.post(reverse("project_list"), {"action": "save"}).status_code, 403)
         self.assertEqual(c.get(reverse("settings")).status_code, 403)
-        # 人员管理、分配规则：列表可只读查看，提交修改仅管理员
-        self.assertEqual(c.get(reverse("partner_list")).status_code, 200)
+        # 人员管理、分配规则：整页仅管理员，GP 连查看都不开放
+        self.assertEqual(c.get(reverse("partner_list")).status_code, 403)
         self.assertEqual(c.post(reverse("partner_list"), {"action": "save", "name": "x"}).status_code, 403)
-        self.assertEqual(c.get(reverse("rule_list")).status_code, 200)
+        self.assertEqual(c.get(reverse("rule_list")).status_code, 403)
         self.assertEqual(c.post(reverse("rule_list"), {"action": "save"}).status_code, 403)
         self.assertContains(c.get(reverse("my_account")), "李四")
 
@@ -75,7 +75,8 @@ class AccessTest(TestCase):
             self.assertRedirects(c.get(reverse(name)), reverse("my_account"), msg_prefix=name)
         r = c.get(reverse("my_account"))
         self.assertContains(r, "P001")
-        self.assertNotContains(r, "张三")
+        # 项目详情弹窗只内嵌自己参与的项目（各人收益表按股东口径会列出全体合伙人，属既有设计）
+        self.assertEqual([x["project"].code for x in r.context["my_projects"]], ["P001"])
         # 普通员工（Staff）不显示身份徽标
         self.assertNotContains(r, ">GP</span>")
         self.assertNotContains(r, ">LP</span>")

@@ -65,13 +65,6 @@
     </div>
   </form>
 </div>
-{% elif panel == 'detail' and project %}
-<div class="card mb-3"><div class="card-status-top bg-primary"></div>
-  <div class="card-header"><h3 class="card-title">项目详情：{{ project.code }} {{ project.name }}</h3>
-    <div class="card-subtitle ms-2">{{ project.rule }} · <span class="badge bg-secondary-lt">{{ project.get_status_display }}</span></div>
-    <div class="card-actions"><a class="btn btn-sm" href="{{ request.path }}?tab=projects">关闭</a></div></div>
-  <div class="card-body">{% include "core/_project_detail.html" with detail_uid=project.pk %}</div>
-</div>
 {% endif %}
 
 {# ---------- 页签 ---------- #}
@@ -218,14 +211,12 @@
 {% endif %}
 
 <div class="card mb-3">
-  <div class="card-header"><h3 class="card-title">我参与的项目</h3>
-    <div class="card-subtitle ms-2">我发起的和我参与的；点“查看分配”看每期回款怎么分</div></div>
   <div class="table-responsive"><table class="table table-vcenter card-table">
-    <thead><tr><th>项目</th><th>我的角色 / 我的收益占回款</th><th>状态</th><th class="num">已记贡献</th><th>最新进展</th><th class="w-1"></th></tr></thead>
+    <thead><tr><th>项目</th><th>我的角色 / 我的收益占回款</th><th>状态</th><th class="num">已记贡献</th></tr></thead>
     <tbody>
     {% for r in my_projects %}{% with p=r.project %}
     <tr>
-      <td><b>{{ p.code }}</b> {{ p.name }}
+      <td><b>{{ p.code }}</b> <a href="#" data-bs-toggle="modal" data-bs-target="#detail-{{ p.pk }}" title="点击查看项目详情与分配方案">{{ p.name }}</a>
         {% if r.initiator %}<span class="badge bg-blue-lt ms-1">我发起</span>{% endif %}
       </td>
       <td>
@@ -234,42 +225,31 @@
       </td>
       <td><span class="badge bg-secondary-lt">{{ p.get_status_display }}</span></td>
       <td class="num">{{ r.contribution|money }}</td>
-      <td class="text-secondary">{% if r.progress %}{{ r.progress.date|date:"Y-m-d" }} {{ r.progress.content|truncatechars:40 }}{% else %}暂无{% endif %}</td>
-      <td class="text-end"><a class="btn btn-sm" href="?panel=detail&amp;pk={{ p.pk }}">查看分配</a></td>
     </tr>
-    {% endwith %}{% empty %}<tr><td colspan="6" class="empty">还没有项目。可以在下面的项目里申请加入。</td></tr>{% endfor %}
+    {% endwith %}{% empty %}<tr><td colspan="4" class="empty">还没有参与的项目。</td></tr>{% endfor %}
     </tbody>
   </table></div>
 </div>
 
-<div class="card mb-3">
-  <div class="card-header"><h3 class="card-title">可申请加入的项目</h3>
-    <div class="card-subtitle ms-2">选一个角色并填写你在该角色里的占比，由发起人确认</div></div>
-  <div class="table-responsive"><table class="table table-vcenter card-table">
-    <thead><tr><th>项目</th><th>分配规则</th><th class="num">合同额</th><th>申请加入</th></tr></thead>
-    <tbody>
-    {% for p in open_projects %}
-    <tr>
-      <td><b>{{ p.code }}</b> {{ p.name }}</td>
-      <td>{{ p.rule.name }}</td><td class="num">{% if p.billing_mode == 'usage' %}<span class="text-secondary">—</span>{% else %}{{ p.contract_amount|money }}{% endif %}</td>
-      <td>
-        <form method="post" class="d-flex flex-wrap gap-2 align-items-center">{% csrf_token %}
-          <input type="hidden" name="action" value="apply"><input type="hidden" name="project" value="{{ p.pk }}">
-          <select name="role" class="form-select form-select-sm" style="width:auto" required>
-            <option value="">选择角色</option>
-            {% for role in p.role_list %}<option value="{{ role.pk }}">{{ role.name }}（到账金额的 {{ role.ratio|pct }}）</option>{% endfor %}
-          </select>
-          <input name="percent" class="form-control form-control-sm text-end" style="width:90px" placeholder="占比" value="1" required>
-          <input name="note" class="form-control form-control-sm" style="width:160px" placeholder="备注（选填）">
-          <button class="btn btn-sm btn-primary">申请加入</button>
-        </form>
-      </td>
-    </tr>
-    {% empty %}<tr><td colspan="4" class="empty">暂时没有可申请的项目</td></tr>{% endfor %}
-    </tbody>
-  </table></div>
-  <div class="card-footer text-secondary small">占比填小数（0.6 表示 60%）；同一角色有多人时，合计必须等于 1。</div>
+{% for r in my_projects %}{% with p=r.project d=r.detail %}
+<div class="modal modal-blur fade" id="detail-{{ p.pk }}" tabindex="-1" aria-hidden="true">
+  <div class="modal-dialog modal-xl modal-dialog-centered modal-dialog-scrollable" role="document">
+    <div class="card">
+      <div class="modal-header">
+        <h5 class="modal-title">项目详情：{{ p.code }} {{ p.name }}</h5>
+        <div class="text-secondary small ms-2">{{ p.rule }} · {{ p.get_status_display }}</div>
+        <button type="button" class="btn-close" data-bs-dismiss="modal" aria-label="关闭"></button>
+      </div>
+      <div class="modal-body">
+        {% include "core/_project_detail.html" with detail_uid=p.pk project=d.project report=d.report received=d.received pending=d.pending can_edit=False can_manage=False priority_cap=d.priority_cap priority_used=d.priority_used priority_left=d.priority_left pending_claim_total=d.pending_claim_total pending_claims=d.pending_claims assignment_rows=d.assignment_rows salaries=d.salaries progress=d.progress any_locked=d.any_locked sync_logs=d.sync_logs payments=d.payments rule_roles=d.rule_roles rule_members=d.rule_members salary_total=d.salary_total base_factor=d.base_factor rule_digest=d.rule_digest %}
+      </div>
+      <div class="modal-footer">
+        <button type="button" class="btn" data-bs-dismiss="modal">关闭</button>
+      </div>
+    </div>
+  </div>
 </div>
+{% endwith %}{% endfor %}
 
 {% if my_requests %}
 <div class="card mb-3">

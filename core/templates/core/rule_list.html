@@ -43,12 +43,12 @@
         {% endif %}
       {% endfor %}
       <button class="btn btn-primary btn-sm">{% icon 'search' 16 %}查询</button>
-      {% if is_gl %}<a class="btn btn-primary btn-sm ms-auto" href="?panel=new">{% icon 'plus' 16 %}新增分配规则</a>{% endif %}
+      <a class="btn btn-primary btn-sm ms-auto" href="?panel=new">{% icon 'plus' 16 %}新增分配规则</a>
     </form>
   </div>
   <div class="table-responsive">
   <table class="table table-vcenter card-table">
-    <thead><tr><th>分配规则</th><th>基数扣居间费</th><th class="num">全体股东比例</th><th>贡献人角色</th>
+    <thead><tr><th>分配规则</th><th>基数扣居间费</th><th class="num">全体股东比例</th><th class="num">贡献人比例</th><th>贡献人分配机制</th>
       <th class="w-1 text-end col-actions">操作</th></tr></thead>
     <tbody>
     {% for r in rows %}
@@ -56,9 +56,10 @@
       <td><b>{{ r.name }}</b></td>
       <td>{% if r.deduct_intermediary %}<span class="badge bg-green-lt">是</span>{% else %}<span class="badge bg-secondary-lt">否</span>{% endif %}</td>
       <td class="num">{{ r.shareholder_ratio|pct }}</td>
+      <td class="num">{{ 1|sub:r.shareholder_ratio|pct }}</td>
       <td class="text-secondary">{{ r.roles_text }}</td>
       <td class="text-end text-nowrap col-actions">
-        {% if is_gl %}<a class="btn btn-sm" href="?panel=edit&amp;pk={{ r.pk }}">{% icon 'edit' 16 %}编辑</a>{% endif %}
+        <a class="btn btn-sm" href="?panel=edit&amp;pk={{ r.pk }}">{% icon 'edit' 16 %}编辑</a>
       </td>
     </tr>
     {% empty %}<tr><td colspan="5" class="empty">暂无数据</td></tr>{% endfor %}

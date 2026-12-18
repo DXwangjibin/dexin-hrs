@@ -161,15 +161,15 @@ class ParticipateTest(TestCase):
         p1 = Project.objects.get(code="P001")  # 员工小赵参与
         p2 = Project.objects.get(code="P002")  # 员工小赵未参与
         self.client.force_login(self.xz_u)
-        r = self.client.get(reverse("my_account"), {"panel": "detail", "pk": p1.pk})
-        self.assertEqual(r.status_code, 200)
-        self.assertContains(r, "项目详情")
-        r = self.client.get(reverse("my_account"), {"panel": "detail", "pk": p2.pk})
-        self.assertContains(r, "只能查看自己发起或参与的项目")
-        self.assertNotContains(r, "项目详情")
         r = self.client.get(reverse("my_account"))
-        self.assertContains(r, "可申请加入的项目")
-        self.assertContains(r, "P002")
+        self.assertEqual(r.status_code, 200)
+        # 项目详情弹窗只内嵌自己参与/发起的项目
+        self.assertContains(r, f'#detail-{p1.pk}"')
+        self.assertNotContains(r, f'#detail-{p2.pk}"')
+        # 旧的 detail 面板地址已下线，直接访问不泄露他人项目详情
+        r = self.client.get(reverse("my_account"), {"panel": "detail", "pk": p2.pk})
+        self.assertNotContains(r, f'#detail-{p2.pk}"')
+        self.assertNotContains(r, "可申请加入的项目")
 
     def test_monthly_settlement_page_and_confirm(self):
         """月度结算：收支结果 + 可分配金额 + 各人应得 + 确认/取消确认。"""
@@ -305,11 +305,11 @@ class ParticipateTest(TestCase):
             self.assertContains(d, k)
 
     def test_apply_form_only_on_my_account(self):
-        """申请加入只在“我的账户”，项目管理的详情面板里不出现。"""
+        """申请加入板块已下线：项目管理详情面板与我的主页都不出现申请加入入口。"""
         p = Project.objects.get(code="P001")
         self.client.force_login(self.gl)
         r = self.client.get(reverse("project_list"), {"panel": "detail", "pk": p.pk})
         self.assertEqual(r.status_code, 200)
         self.assertNotContains(r, "申请加入")
         self.client.force_login(self.ww_u)  # 合伙人账号，有关联人员
-        self.assertContains(self.client.get(reverse("my_account")), "可申请加入的项目")
+        self.assertNotContains(self.client.get(reverse("my_account")), "申请加入")

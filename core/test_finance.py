@@ -26,11 +26,12 @@ class FinanceViewTest(TestCase):
 
     def test_pages_render_for_viewer(self):
         self.client.force_login(self.viewer)
-        # 只读合伙人走独立的固定查询页；管理页（settlements）改为 403
-        for url in (reverse("settlement_view") + "?year=2026&quarter=1&preview=1", reverse("account_list"),
-                    reverse("account_list") + f"?tab=detail&person={self.zs.pk}", reverse("report_projects"),
-                    reverse("report_partners"), reverse("monthly_settlement")):
+        # 只读合伙人走独立的固定查询页；管理页（settlements/月结/人员账户）一律 403
+        for url in (reverse("settlement_view") + "?year=2026&quarter=1&preview=1", reverse("account_view"),
+                    reverse("account_view") + f"?tab=detail&person={self.zs.pk}", reverse("report_projects"),
+                    reverse("report_partners")):
             self.assertEqual(self.client.get(url).status_code, 200, url)
+        self.assertEqual(self.client.get(reverse("monthly_settlement")).status_code, 403)
         self.assertEqual(self.client.post(reverse("monthly_settlement"),
                                           {"action": "social", "year": 2026, "month": 8}).status_code, 403)
         self.assertEqual(self.client.post(reverse("settlements"),

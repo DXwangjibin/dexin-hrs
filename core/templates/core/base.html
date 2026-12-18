@@ -97,6 +97,9 @@
               {% if menu_ok.project_view %}<a class="side-link {% if n == 'project_view' %}active{% endif %}" href="{% url 'project_view' %}"{% if n == 'project_view' %} aria-current="page"{% endif %}>{% icon 'search' 15 %}<span>项目查询</span></a>{% endif %}
               {% if menu_ok.payment_list %}<a class="side-link {% if n == 'payment_list' %}active{% endif %}" href="{% url 'payment_list' %}"{% if n == 'payment_list' %} aria-current="page"{% endif %}>{% icon 'cash' 15 %}<span>回款管理</span></a>{% endif %}
               {% if menu_ok.payment_view %}<a class="side-link {% if n == 'payment_view' %}active{% endif %}" href="{% url 'payment_view' %}"{% if n == 'payment_view' %} aria-current="page"{% endif %}>{% icon 'coin' 15 %}<span>回款查询</span></a>{% endif %}
+              {% if menu_ok.account_list %}
+              <a class="side-link {% if n == 'account_list' %}active{% endif %}" href="{% url 'account_list' %}"{% if n == 'account_list' %} aria-current="page"{% endif %}>{% icon 'wallet' 15 %}<span>人员账户</span></a>
+              {% endif %}
             </div>
           </li>
           {% endif %}
@@ -115,8 +118,8 @@
               {% if menu_ok.report_projects %}
               <a class="side-link {% if n == 'report_projects' %}active{% endif %}" href="{% url 'report_projects' %}"{% if n == 'report_projects' %} aria-current="page"{% endif %}>{% icon 'report-analytics' 15 %}<span>项目分配表</span></a>
               {% endif %}
-              {% if menu_ok.account_list %}
-              <a class="side-link {% if n == 'account_list' %}active{% endif %}" href="{% url 'account_list' %}"{% if n == 'account_list' %} aria-current="page"{% endif %}>{% icon 'wallet' 15 %}<span>人员账目表</span></a>
+              {% if menu_ok.account_view %}
+              <a class="side-link {% if n == 'account_view' %}active{% endif %}" href="{% url 'account_view' %}"{% if n == 'account_view' %} aria-current="page"{% endif %}>{% icon 'wallet' 15 %}<span>人员账目表</span></a>
               {% endif %}
             </div>
           </li>

@@ -169,6 +169,7 @@ class PartnerPage(LoginRequiredMixin, View):
     template_name = "core/partner_list.html"
 
     def get(self, request):
+        _require_gl(request)
         return self._render(request)
 
     def post(self, request):
@@ -253,12 +254,11 @@ class PartnerPage(LoginRequiredMixin, View):
         return qs
 
     def _render(self, request, form=None, panel=None, obj=None):
-        gl = is_gl(request.user)
         panel = panel or request.GET.get("panel") or ""
         pk = request.GET.get("pk") or ""
         if panel == "edit" and pk.isdigit() and obj is None:
             obj = get_object_or_404(m.Partner, pk=pk)
-        if panel not in ("new", "edit") or not gl:
+        if panel not in ("new", "edit"):
             panel, obj = "", None
         account_panel = None
         if obj is not None:
@@ -282,7 +282,7 @@ class PartnerPage(LoginRequiredMixin, View):
 # ---------------------------------------------------------------- 固定费用
 
 
-class ExpensePage(LoginRequiredMixin, View):
+class ExpensePage(LoginRequiredMixin, EditPageGuard, View):
     """固定费用：列表 + 内联的新增/编辑面板，删除在页内确认。"""
 
     template_name = "core/expense_list.html"
@@ -352,19 +352,14 @@ class ExpensePage(LoginRequiredMixin, View):
             qs = qs.filter(date__gte=start)
         if end:
             qs = qs.filter(date__lte=end)
-        gl = can_edit(request.user)
-        rows = []
-        for obj in qs.order_by("-date", "-id"):
-            rows.append({"obj": obj, "locked": self.lock_reason(obj) if gl else None})
-        return rows
+        return [{"obj": obj, "locked": self.lock_reason(obj)} for obj in qs.order_by("-date", "-id")]
 
     def _render(self, request, form=None, panel=None, obj=None):
-        gl = can_edit(request.user)
         panel = panel or request.GET.get("panel") or ""
         pk = request.GET.get("pk") or ""
         if panel == "edit" and pk.isdigit() and obj is None:
             obj = get_object_or_404(m.FixedExpense, pk=pk)
-        if panel not in ("new", "edit") or not gl:
+        if panel not in ("new", "edit"):
             panel, obj = "", None
         if panel == "edit" and obj is not None and obj.auto:
             panel, obj = "", None
@@ -392,6 +387,7 @@ class RulePage(LoginRequiredMixin, View):
     template_name = "core/rule_list.html"
 
     def get(self, request):
+        _require_gl(request)
         return self._render(request)
 
     def post(self, request):
@@ -429,12 +425,11 @@ class RulePage(LoginRequiredMixin, View):
                             panel="edit" if obj else "new", obj=obj)
 
     def _render(self, request, form=None, formsets=None, panel=None, obj=None):
-        gl = is_gl(request.user)
         panel = panel or request.GET.get("panel") or ""
         pk = request.GET.get("pk") or ""
         if panel == "edit" and pk.isdigit() and obj is None:
             obj = get_object_or_404(m.Rule, pk=pk)
-        if panel not in ("new", "edit") or not gl:
+        if panel not in ("new", "edit"):
             panel, obj = "", None
         if panel and form is None:
             form = f.RuleForm(instance=obj)
@@ -985,7 +980,7 @@ class ProjectApproveView(LoginRequiredMixin, View):
 
 
 class MyAccount(LoginRequiredMixin, View):
-    """我的账户（默认主页）：余额与流水、我的项目（页内看分配）、可申请加入的项目、
+    """我的账户（默认主页）：余额与流水、我的项目（点名称弹窗看详情与分配）、
     我的申请、待我审批；发起项目也在本页内联。"""
 
     template_name = "core/my_account.html"
@@ -1092,13 +1087,9 @@ class MyAccount(LoginRequiredMixin, View):
                 "progress": prj.progress.first(), "contribution": rep["by_project"].get(prj, Decimal(0)),
                 # 统一口径占比：我的贡献收益 ÷ 项目累计回款（“角色内占比”只是角色内部拆分权重）
                 "share": svc.my_project_share(prj, p),
+                # 行内弹窗的项目详情（分配方案、回款、进展），内容固定只读
+                "detail": project_detail_ctx(request, prj),
             })
-        open_projects = list(
-            m.Project.objects.filter(status=m.Project.Status.ACTIVE)
-            .exclude(id__in=mine_ids).select_related("rule").prefetch_related("rule__roles").order_by("-id")
-        )
-        for prj in open_projects:
-            prj.role_list = list(prj.rule.roles.all())
         my_requests = [a for a in mine if a.status in (S.PENDING, S.REJECTED, S.WITHDRAWN)]
         to_review = list(m.ProjectAssignment.objects.filter(project__initiator=p, status=S.PENDING)
                          .select_related("project", "role", "partner"))
@@ -1139,7 +1130,7 @@ class MyAccount(LoginRequiredMixin, View):
             "title": "我的主页", "partner": p, "ledger": svc.ledger(p, start, end), "start": start, "end": end,
             "balance": svc.balance(p), "rep": rep, "year_rep": year_rep, "year": today.year,
             "withdraw_total": -sum(rep["withdrawals"].values()),
-            "my_projects": my_projects, "open_projects": open_projects, "my_requests": my_requests,
+            "my_projects": my_projects, "my_requests": my_requests,
             "to_review": to_review, "panel": panel, "tab": tab,
             "sources": [{"project": prj, "amount": a, "bar": int(abs(a) * 100 / src_max)} for prj, a in sources[:6]],
             "trend": trend, "chart": chart, "ranking": ranking, "pos": pos, "range": rng, "anonymous": anonymous,
@@ -1149,16 +1140,6 @@ class MyAccount(LoginRequiredMixin, View):
         if panel == "initiate":
             ctx["init_form"] = init_form or f.ProjectInitiateForm()
             ctx["init_fs"] = init_fs or f.StagePlanFormSet(instance=m.Project(), prefix="stages")
-        elif panel == "detail":
-            pk = request.GET.get("pk") or ""
-            prj = m.Project.objects.select_related("rule").filter(pk=pk).first() if pk.isdigit() else None
-            if prj is None:
-                ctx["panel"] = ""
-            elif scope(request.user) == OWN and prj.id not in mine_ids:
-                messages.error(request, "只能查看自己发起或参与的项目")
-                ctx["panel"] = ""
-            else:
-                ctx.update(project_detail_ctx(request, prj))
         return render(request, self.template_name, ctx)
 
 

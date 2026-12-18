@@ -71,9 +71,10 @@ class HomePageTest(TestCase):
         self.assertContains(r, ">GP</span>")
         self.assertNotContains(r, ">LP</span>")
         self.assertNotContains(r, "系统参数")
-        # 2026-12-17 默认角色：GP 除“系统”外全部菜单，可进入分配规则/人员管理查看（修改仍仅管理员）
-        self.assertContains(r, 'href="/rules/"')
-        self.assertContains(r, 'href="/partners/"')
+        # 2026-12-18 定版：GP 无“系统”与基础设置（分配规则/人员管理）菜单；人员账户页可见
+        self.assertNotContains(r, 'href="/rules/"')
+        self.assertNotContains(r, 'href="/partners/"')
+        self.assertContains(r, 'href="/accounts/"')
 
     def test_lp_menu_is_readonly(self):
         """LP 菜单：只读查询，不出现维护菜单。"""
@@ -95,8 +96,10 @@ class HomePageTest(TestCase):
         self.assertContains(r, "我的排名")
         self.assertContains(r, "员工小赵")
         self.assertContains(r, "成员 ")
-        for name in ("张三", "李四", "王五"):
-            self.assertNotContains(r, name)
+        # 排行榜里其他人匿名显示（自己项目弹窗里出现合作人姓名属预期，这里只看排行榜数据）
+        labels = [row["label"] for row in r.context["ranking"]["rows"]]
+        self.assertEqual(sum(1 for x in labels if x == "员工小赵"), 1)
+        self.assertTrue(all(x.startswith("成员 ") for x in labels if x != "员工小赵"))
         self.assertNotContains(r, "收益看板")  # 员工只有“我的主页”
 
     def test_gl_menu(self):

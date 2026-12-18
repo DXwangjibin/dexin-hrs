@@ -66,7 +66,7 @@
         {% endif %}
       {% endfor %}
       <button class="btn btn-primary btn-sm">{% icon 'search' 16 %}查询</button>
-      {% if is_gl %}<a class="btn btn-primary btn-sm ms-auto" href="?panel=new">{% icon 'plus' 16 %}新增人员</a>{% endif %}
+      <a class="btn btn-primary btn-sm ms-auto" href="?panel=new">{% icon 'plus' 16 %}新增人员</a>
     </form>
   </div>
   <div class="table-responsive">
@@ -87,7 +87,7 @@
       <td>{{ p.login_name }}</td>
       <td>{% if p.active %}<span class="badge bg-green-lt">在职</span>{% else %}<span class="badge bg-secondary-lt">离职</span>{% endif %}</td>
       <td class="text-end text-nowrap col-actions">
-        {% if is_gl %}<a class="btn btn-sm" href="?panel=edit&amp;pk={{ p.pk }}">{% icon 'edit' 16 %}编辑</a>{% endif %}
+        <a class="btn btn-sm" href="?panel=edit&amp;pk={{ p.pk }}">{% icon 'edit' 16 %}编辑</a>
       </td>
     </tr>
     {% empty %}<tr><td colspan="10" class="empty">暂无数据</td></tr>{% endfor %}

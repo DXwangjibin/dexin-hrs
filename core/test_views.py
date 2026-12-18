@@ -50,13 +50,15 @@ class ViewTest(TestCase):
         self.assertRedirects(r, reverse("login") + "?next=" + reverse("payment_list"))
 
     def test_gp_can_edit_business_but_not_settings(self):
-        """GP（甲）可编辑业务数据，基础设置仍仅管理员。"""
+        """GP（甲）可编辑业务数据；基础设置页整页仅管理员，GP 不可见。"""
         self.client.force_login(self.viewer)
-        for name in ("my_account", "project_list", "partner_list", "rule_list", "expense_list", "company_list"):
+        for name in ("my_account", "project_list", "expense_list", "company_list", "account_list"):
             self.assertEqual(self.client.get(reverse(name)).status_code, 200, name)
         self.assertEqual(self.client.get(reverse("settings")).status_code, 403)
         self.assertNotEqual(self.client.post(reverse("project_list"), {"action": "save"}).status_code, 403)
         self.assertNotEqual(self.client.post(reverse("expense_list"), {"action": "save"}).status_code, 403)
+        self.assertEqual(self.client.get(reverse("partner_list")).status_code, 403)
+        self.assertEqual(self.client.get(reverse("rule_list")).status_code, 403)
         self.assertEqual(self.client.post(reverse("partner_list"), {"action": "save", "name": "x"}).status_code, 403)
         self.assertEqual(self.client.post(reverse("rule_list"), {"action": "save"}).status_code, 403)
 
@@ -64,11 +66,12 @@ class ViewTest(TestCase):
         """LP 只读：固定查询页可读，管理页不开放。"""
         self.client.force_login(self.lp_user)
         # 页面固定：只读查询页对 LP 开放，且不接受任何写操作
-        for name in ("project_view", "payment_view", "settlement_view", "company_view"):
+        for name in ("project_view", "payment_view", "settlement_view", "company_view", "account_view"):
             self.assertEqual(self.client.get(reverse(name)).status_code, 200, name)
             self.assertEqual(self.client.post(reverse(name), {"action": "save"}).status_code, 403, name)
         # 管理页是固定可编辑页：LP 无入口，直接访问 403
-        for name in ("project_list", "payment_list", "settlements", "company_list"):
+        for name in ("project_list", "payment_list", "settlements", "company_list", "expense_list",
+                     "monthly_settlement", "account_list"):
             self.assertEqual(self.client.get(reverse(name)).status_code, 403, name)
         self.assertEqual(self.client.post(reverse("project_list"), {"action": "save"}).status_code, 403)
         # 基础设置仍仅管理员
@@ -488,9 +491,13 @@ class ViewTest(TestCase):
         self.assertContains(r, "系统生成")
 
     def test_readonly_list_has_no_edit_links(self):
+        """LP 无人员管理入口（整页 403）；人员账目表只读、无录入表单。"""
         self.client.force_login(self.lp_user)
-        r = self.client.get(reverse("partner_list"))
-        self.assertNotContains(r, f"panel=edit&amp;pk={self.lp.pk}")
+        self.assertEqual(self.client.get(reverse("partner_list")).status_code, 403)
+        r = self.client.get(reverse("account_view"), {"tab": "detail"})
+        self.assertEqual(r.status_code, 200)
+        self.assertNotContains(r, "录入提取")
+        self.assertNotContains(r, "录入调整")
         self.assertContains(r, ">LP</span>")
 
     def test_403_page_explains(self):
@@ -536,8 +543,9 @@ class ViewTest(TestCase):
         self.assertContains(r, "确认分红")
         prj = Project.objects.create(code="P9", name="项目", rule=self.dev, contract_amount=D("1000"))
         self.assertContains(self.client.get(reverse("project_list"), {"panel": "detail", "pk": prj.pk}), "归档")
-        # 菜单固定按角色模板显示：GP 默认可见「人员管理」，但看不到系统菜单（权限设置）
-        self.assertContains(self.client.get(reverse("settlements")), "人员管理")
+        # 菜单固定按角色模板显示：GP 默认可见「人员账户」，看不到基础设置与系统菜单
+        self.assertContains(self.client.get(reverse("settlements")), "人员账户")
+        self.assertNotContains(self.client.get(reverse("settlements")), "人员管理")
         self.assertNotContains(self.client.get(reverse("settlements")), "权限设置")
 
     def test_negative_and_out_of_range_values_are_rejected(self):

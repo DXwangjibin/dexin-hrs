@@ -10,7 +10,6 @@ from django import forms
 from django.contrib import messages
 from django.contrib.auth.mixins import LoginRequiredMixin
 from django.db.models import Sum
-from django.http import HttpResponseForbidden
 from django.shortcuts import get_object_or_404, redirect, render
 from django.urls import reverse
 from django.views import View
@@ -18,7 +17,6 @@ from django.views import View
 from . import mailer
 from . import models as m
 from . import services as svc
-from .access import can_edit
 from .views import EditPageGuard, ReadOnlyPageMixin, _int, _parse_date, _require_edit
 
 K = m.AccountEntry.Kind
@@ -140,11 +138,14 @@ class AdjustForm(forms.Form):
     note = forms.CharField(label="说明")
 
 
-class AccountPage(LoginRequiredMixin, View):
-    """人员账户：总账（期初 / 当期进账 / 当期支出 / 期末）与明细账。
+class AccountPage(LoginRequiredMixin, EditPageGuard, View):
+    """人员账户（管理页）：总账（期初 / 当期进账 / 当期支出 / 期末）与明细账。
 
     明细账里选一个人，页内直接看流水、录入提取、录入调整、冲正，不再跳到个人账户页。
     """
+
+    title = "人员账户"
+    readonly = False
 
     def get(self, request, form=None, adjust=None):
         today = dt.date.today()
@@ -179,7 +180,8 @@ class AccountPage(LoginRequiredMixin, View):
             else:
                 out_total -= e.amount
         return render(request, "core/accounts_people.html", {
-            "title": "人员账目表", "tab": tab, "kinds": kinds, "people": people, "selected": selected,
+            "title": self.title, "readonly": self.readonly, "tab": tab, "kinds": kinds,
+            "people": people, "selected": selected,
             "opening": led["opening"], "closing": led["closing"], "in_total": in_total, "out_total": out_total,
             "detail": detail,
             "balance": svc.balance(selected) if selected else Decimal(0),
@@ -190,8 +192,6 @@ class AccountPage(LoginRequiredMixin, View):
             **data})
 
     def post(self, request):
-        if not can_edit(request.user):
-            return HttpResponseForbidden("只读用户不能录入")
         partner = get_object_or_404(m.Partner, pk=request.POST.get("person"))
         back = _back_to("account_list", tab="detail", person=partner.pk)
         action = request.POST.get("action") or ""
@@ -233,10 +233,16 @@ class AccountPage(LoginRequiredMixin, View):
         return self.get(request, form=form)
 
 
+class AccountViewPage(ReadOnlyPageMixin, AccountPage):
+    """人员账目表：固定只读的人员账户报表（对应菜单“人员账目表”）。"""
+
+    title = "人员账目表"
+
+
 # ---------------------------------------------------------------- 月度结算
 
 
-class MonthlySettlement(LoginRequiredMixin, View):
+class MonthlySettlement(LoginRequiredMixin, EditPageGuard, View):
     """月度结算：当月收支结果与贡献分配确认单。
 
     本页只确认金额：列出当期回款、固定费用、可分配金额与各人员应得金额。
@@ -301,8 +307,6 @@ class MonthlySettlement(LoginRequiredMixin, View):
         })
 
     def post(self, request):
-        if not can_edit(request.user):
-            return HttpResponseForbidden("只读用户不能操作")
         action = request.POST.get("action") or ""
         year, month, last = self.period(request)
         back = _back_to("monthly_settlement", year=year, month=month)

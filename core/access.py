@@ -1,14 +1,15 @@
 """登录账号与数据可见范围。
 
 数据权限（2026-12-11 定版）：
-- ADMIN（GL 组或超级管理员）：查看和编辑全部，独占「基础设置」写权限（人员管理、分配规则、系统参数）
+- ADMIN（GL 组或超级管理员）：查看和编辑全部，独占「基础设置」（人员管理、分配规则、系统参数：页面访问与写权限均仅管理员）
 - GP（普通合伙人）：查看全部，可编辑业务数据（项目管理、回款管理、固定费用、月度结算、季度分红、账户）
 - LP（有限合伙人）：查看全部，只读
 - STUFF（非合伙人/员工）：默认只看自己的账户和贡献（系统参数“非合伙人可查看全部数据”可放开）
 - 未关联人员的普通账号：只能看到“未关联”提示
 
-菜单权限（2026-12-17 定版）：固定菜单由「权限设置」按账号分配，默认分 ADMIN/GP/LP/STUFF 四档。
-权限只控制菜单是否显示与能否访问对应页面，不改变上面的数据范围与编辑守卫。
+菜单权限（2026-12-18 定版）：固定菜单由「权限设置」按账号分配，默认分 ADMIN/GP/LP/STUFF 四档。
+权限只控制菜单是否显示与能否访问对应页面；页面内部一律不做角色分支——
+需要不同可见性的内容拆成独立页面（如 项目管理/项目查询、人员账户/人员账目表）。
 """
 from django.core.exceptions import PermissionDenied
 from django.shortcuts import redirect
@@ -31,6 +32,7 @@ MENU_GROUPS = (
         ("company_list", "公司账户"),
         ("rule_list", "分配规则"),
         ("partner_list", "人员管理"),
+        ("account_list", "人员账户"),
         ("expense_list", "固定费用"),
         ("monthly_settlement", "贡献结算"),
         ("settlements", "股东分红"),
@@ -44,7 +46,7 @@ MENU_GROUPS = (
     ("报表", (
         ("report_partners", "人员收益表"),
         ("report_projects", "项目分配表"),
-        ("account_list", "人员账目表"),
+        ("account_view", "人员账目表"),
     )),
     ("系统", (
         ("settings", "系统参数"),
@@ -56,14 +58,15 @@ MENU_LABELS = {name: label for _, items in MENU_GROUPS for name, label in items}
 MENU_URL_NAMES = frozenset(MENU_LABELS)
 _MENU_GROUP_KEYS = {"我的": "mine", "公司": "company", "项目": "project", "报表": "report", "系统": "system"}
 
-# 权限设置默认角色与菜单模板（2026-12-17 定版）：
-# ADMIN：没有“我的”，其他全部；GP：没有“系统”，其他全部；
+# 权限设置默认角色与菜单模板（2026-12-18 定版）：
+# ADMIN：没有“我的”，其他全部；GP：没有“系统”和基础设置（人员管理/分配规则），其他全部；
 # LP：我的 + 查询相关页面；STUFF：我的 + 查询相关页面（不含分红相关报表页）。
 SYSTEM_MENUS = frozenset({"settings", "permission_list", "audit_log"})
-QUERY_MENUS = frozenset({"project_view", "payment_view", "report_partners", "report_projects", "account_list"})
+BASE_SETTING_MENUS = frozenset({"rule_list", "partner_list"})
+QUERY_MENUS = frozenset({"project_view", "payment_view", "report_partners", "report_projects", "account_view"})
 ROLE_MENUS = {
     "ADMIN": MENU_URL_NAMES - {"my_account"},
-    "GP": MENU_URL_NAMES - SYSTEM_MENUS,
+    "GP": MENU_URL_NAMES - SYSTEM_MENUS - BASE_SETTING_MENUS,
     "LP": frozenset({"my_account"}) | QUERY_MENUS,
     "STUFF": frozenset({"my_account", "project_view", "payment_view"}),
 }

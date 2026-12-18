@@ -469,7 +469,7 @@ class ProjectMemberForm(forms.Form):
         super().__init__(*args, **kwargs)
         if project is not None:
             self.fields["role"].queryset = project.rule.roles.all()
-            self.fields["role"].label_from_instance = lambda r: f"{r.name}（角色比例 {pct(r.ratio)}）"
+            self.fields["role"].label_from_instance = lambda r: f"{r.name}（到账金额的 {pct(r.ratio)}）"
 
     def clean_percent(self):
         percent = self.cleaned_data["percent"]

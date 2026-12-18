@@ -12,14 +12,14 @@
   {% endif %}
   {% if settled %}<span class="badge bg-secondary-lt">所在季度已分红结算</span>{% endif %}
   <div class="d-flex gap-1 align-items-center ms-auto">
-    {% if can_edit and not confirmed %}
+    {% if not confirmed %}
       <button type="button" class="btn btn-primary btn-sm" data-bs-toggle="modal" data-bs-target="#confirm-modal">{% icon 'check' 16 %}确认本月分配</button>
-    {% elif can_edit and confirmed %}
+    {% elif confirmed %}
       <form method="post" onsubmit="return confirm('取消确认后可继续调整当月数据，确定取消确认吗？')">{% csrf_token %}
         <input type="hidden" name="action" value="unconfirm">
         <button class="btn btn-primary btn-sm">取消确认</button></form>
     {% endif %}
-    {% if can_edit %}<button type="button" class="btn btn-primary btn-sm" data-bs-toggle="modal" data-bs-target="#mail-modal">{% icon 'mail' 16 %}发邮件</button>{% endif %}
+    <button type="button" class="btn btn-primary btn-sm" data-bs-toggle="modal" data-bs-target="#mail-modal">{% icon 'mail' 16 %}发邮件</button>
   </div>
 </div></form>
 
@@ -116,7 +116,7 @@
   </div>
 </div>
 
-{% if can_edit and not confirmed %}
+{% if not confirmed %}
 <div class="modal modal-blur fade" id="confirm-modal" tabindex="-1" aria-hidden="true">
   <div class="modal-dialog modal-sm modal-dialog-centered" role="document">
     <div class="card">
@@ -147,7 +147,6 @@
         <h5 class="modal-title">{% icon 'mail' 18 %} 发送对账邮件</h5>
         <button type="button" class="btn-close" data-bs-dismiss="modal" aria-label="关闭"></button>
       </div>
-      {% if can_edit %}
       <form method="post" onsubmit="return confirm('确认发送对账表邮件？将立即发给所选收件人。')">{% csrf_token %}
         <input type="hidden" name="action" value="statements">
         <input type="hidden" name="year" value="{{ year }}"><input type="hidden" name="month" value="{{ month }}">
@@ -176,7 +175,6 @@
           <button class="btn btn-primary">{% icon 'send' 18 %}发送</button>
         </div>
       </form>
-      {% else %}<div class="modal-body text-secondary">仅 GL 可发送。</div>{% endif %}
     </div>
   </div>
 </div>
