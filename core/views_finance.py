@@ -49,6 +49,7 @@ class SettlementPage(LoginRequiredMixin, EditPageGuard, View):
 
     title = "股东分红"
     readonly = False
+    menu = "settlements"
 
     def _retained(self, request):
         raw = (request.GET.get("retained") or request.POST.get("retained") or "").strip()
@@ -80,7 +81,7 @@ class SettlementPage(LoginRequiredMixin, EditPageGuard, View):
         })
 
     def post(self, request):
-        _require_edit(request)
+        _require_edit(request, "settlements")
         action = request.POST.get("action") or ""
         year = _int(request.POST.get("year"), 0)
         quarter = _int(request.POST.get("quarter"), 0)
@@ -146,6 +147,7 @@ class AccountPage(LoginRequiredMixin, EditPageGuard, View):
 
     title = "人员账户"
     readonly = False
+    menu = "account_list"
 
     def get(self, request, form=None, adjust=None):
         today = dt.date.today()
@@ -243,6 +245,7 @@ class AccountViewPage(ReadOnlyPageMixin, AccountPage):
 
 
 class MonthlySettlement(LoginRequiredMixin, EditPageGuard, View):
+    menu = "monthly_settlement"
     """月度结算：当月收支结果与贡献分配确认单。
 
     本页只确认金额：列出当期回款、固定费用、可分配金额与各人员应得金额。

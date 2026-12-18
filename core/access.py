@@ -142,26 +142,28 @@ def default_menus(user) -> set:
 
 
 def allowed_menus(user) -> set:
-    """用户实际可访问的菜单：角色默认模板与管理员勾选（未配置按默认）取交集。
+    """用户实际可访问的菜单：管理员未配置时按角色默认，配置后以勾选为准（可超出角色默认）。
 
     非 ADMIN 角色「我的主页」始终可用（登录落地页）；ADMIN 默认没有「我的」。
-    菜单权限不会越过页面本身的角色守卫（如系统页面仍仅 ADMIN 可进）。
+    菜单授权即页面访问授权：被单独授予基础设置/系统页菜单的账号可进入对应页面，
+    页面守卫按菜单放行（见 views._require_gl）。
     """
     if not user.is_authenticated:
         return set()
     role = role_of(user)
-    base = default_menus(user)
     if user.is_superuser:
-        return base
-    from django.core.exceptions import ObjectDoesNotExist
+        base = default_menus(user)
+    else:
+        from django.core.exceptions import ObjectDoesNotExist
 
-    try:
-        perm = user.menu_permission
-    except ObjectDoesNotExist:
-        perm = None
-    if perm is not None and perm.menus is not None:
-        selected = {x for x in perm.menus if isinstance(x, str)}
-        base = base & selected
+        try:
+            perm = user.menu_permission
+        except ObjectDoesNotExist:
+            perm = None
+        if perm is not None and perm.menus is not None:
+            base = {x for x in perm.menus if isinstance(x, str) and x in MENU_URL_NAMES}
+        else:
+            base = default_menus(user)
     if role != "ADMIN":
         base = set(base) | {"my_account"}
     return base
@@ -188,16 +190,18 @@ def first_allowed_menu(user) -> str:
 
 
 class EditPageGuard:
-    """管理页访问闸门：require_edit=True 时只有 admin/GP（can_edit）可进入。
+    """管理页访问闸门：菜单授权即页面授权（用户-菜单机制）。
 
-    理念：菜单/页面固定，权限只决定能否访问某个页面；页面内部不再按角色变形。
-    管理页 require_edit=True；对应的只读查询页用 as_view(require_edit=False) 关闭闸门。
+    拥有对应菜单（管理员在「权限设置」单独授予）或 admin/GP 角色可进入；
+    对应的只读查询页用 as_view(require_edit=False) 关闭闸门。
     """
 
     require_edit = True
+    menu = None  # 本页对应的菜单 url_name；被单独授予该菜单即放行
 
     def dispatch(self, request, *args, **kwargs):
-        if self.require_edit and not can_edit(request.user):
+        u = request.user
+        if self.require_edit and not (can_edit(u) or (self.menu and self.menu in allowed_menus(u))):
             raise PermissionDenied("该管理页面仅管理员或 GP 可访问")
         return super().dispatch(request, *args, **kwargs)
 
@@ -233,7 +237,8 @@ class AccessMiddleware:
 
                     messages.info(request, "您当前只能查看自己的账户；如需查看全部数据，请联系 GL 开通。")
                     return redirect("my_account")
-            # 菜单权限配置：管理员收回了本角色原本可见的菜单 → 禁止直接输入 URL 访问
+            # 用户-菜单机制：被管理员收回的角色默认菜单 → 拦回“我的主页”；
+            # 其余未授权页面由页面守卫负责（菜单授权即页面授权，未授权 403）
             if name in MENU_URL_NAMES and name in default_menus(user) and name not in allowed_menus(user):
                 from django.contrib import messages
 

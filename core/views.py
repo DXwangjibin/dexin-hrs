@@ -25,8 +25,8 @@ from . import models as m
 from . import rule_desc
 from . import services as svc
 from . import usage_sync
-from .access import (EditPageGuard, MENU_GROUPS, OWN, allowed_menus, can_edit, default_menus, first_allowed_menu,
-                     is_gl, person_of, role_of, scope)
+from .access import (EditPageGuard, MENU_GROUPS, MENU_URL_NAMES, OWN, allowed_menus, can_edit,
+                     default_menus, first_allowed_menu, is_gl, person_of, role_of, scope)
 from .templatetags.ui import pct
 
 
@@ -53,16 +53,26 @@ def _int(v, default=None):
         return default
 
 
-def _require_gl(request):
-    """基础设置（人员管理、分配规则、系统参数）仅 admin 可改。"""
-    if not is_gl(request.user):
-        raise PermissionDenied
+def _require_gl(request, menu=None):
+    """基础设置与系统页面（人员管理、分配规则、系统参数等）：admin 可用。
+
+    管理员在「权限设置」单独授予对应菜单的账号同样可进入（菜单授权即页面授权）。
+    """
+    if is_gl(request.user):
+        return
+    if menu is not None and menu in allowed_menus(request.user):
+        return
+    raise PermissionDenied
 
 
-def _require_edit(request):
-    """业务数据（项目管理、回款管理、固定费用、月度结算、季度分红、账户）：admin 或 GP 可改。"""
-    if not can_edit(request.user):
-        raise PermissionDenied
+def _require_edit(request, menu=None):
+    """业务数据（项目、回款、费用、结算、账户）编辑守卫：admin/GP 可改；
+    被单独授予对应菜单的账号同样可改（菜单授权即页面授权）。"""
+    if can_edit(request.user):
+        return
+    if menu is not None and menu in allowed_menus(request.user):
+        return
+    raise PermissionDenied
 
 
 def _back(request, default):
@@ -169,11 +179,11 @@ class PartnerPage(LoginRequiredMixin, View):
     template_name = "core/partner_list.html"
 
     def get(self, request):
-        _require_gl(request)
+        _require_gl(request, "partner_list")
         return self._render(request)
 
     def post(self, request):
-        _require_gl(request)
+        _require_gl(request, "partner_list")
         action = request.POST.get("action") or "save"
         pk = request.POST.get("pk") or ""
         obj = get_object_or_404(m.Partner, pk=pk) if pk.isdigit() else None
@@ -286,12 +296,13 @@ class ExpensePage(LoginRequiredMixin, EditPageGuard, View):
     """固定费用：列表 + 内联的新增/编辑面板，删除在页内确认。"""
 
     template_name = "core/expense_list.html"
+    menu = "expense_list"
 
     def get(self, request):
         return self._render(request)
 
     def post(self, request):
-        _require_edit(request)
+        _require_edit(request, "expense_list")
         action = request.POST.get("action") or "save"
         if action == "social":
             # 计提社保：按月在册参保人员自动生成公司列支的社保公积金费用（原“月度结算”功能）
@@ -387,11 +398,11 @@ class RulePage(LoginRequiredMixin, View):
     template_name = "core/rule_list.html"
 
     def get(self, request):
-        _require_gl(request)
+        _require_gl(request, "rule_list")
         return self._render(request)
 
     def post(self, request):
-        _require_gl(request)
+        _require_gl(request, "rule_list")
         action = request.POST.get("action") or "save"
         pk = request.POST.get("pk") or ""
         obj = get_object_or_404(m.Rule, pk=pk) if pk.isdigit() else None
@@ -456,7 +467,7 @@ class RulePage(LoginRequiredMixin, View):
 
 
 class ProjectPage(LoginRequiredMixin, EditPageGuard, View):
-    """项目管理（管理页）：固定可编辑，仅 admin/GP 可进入。
+    """项目管理（管理页）：固定可编辑，拥有菜单或 admin/GP 角色可进入。
 
     页面内容由类属性固定，不随访问者角色变形。只读查询页（ProjectViewPage）
     复用同一套渲染与动作，只关掉写操作并改用只读模板。
@@ -466,6 +477,7 @@ class ProjectPage(LoginRequiredMixin, EditPageGuard, View):
     list_url_name = "project_list"
     title = "项目管理"
     readonly = False
+    menu = "project_list"
     allowed_panels = ("new", "new_fixed", "new_usage", "edit", "members", "detail", "delete", "payment")
 
     def get(self, request):
@@ -483,7 +495,7 @@ class ProjectPage(LoginRequiredMixin, EditPageGuard, View):
                    default=None)
 
     def post(self, request):
-        _require_edit(request)
+        _require_edit(request, "project_list")
         action = request.POST.get("action") or "save"
         if action == "payment_new":
             return self._payment_new(request)
@@ -725,6 +737,7 @@ class PaymentPage(ProjectPage):
 
     template_name = "core/payment_list.html"
     list_url_name = "payment_list"
+    menu = "payment_list"
     title = "回款管理"
     allowed_panels = ("payment", "payment_new")
 
@@ -803,7 +816,7 @@ class PaymentPage(ProjectPage):
     def post(self, request):
         action = request.POST.get("action") or ""
         if action == "payment_delete":
-            _require_edit(request)
+            _require_edit(request, "payment_list")
             pk = request.POST.get("stage") or ""
             stage = get_object_or_404(m.PaymentStage.objects.select_related("project"),
                                       pk=pk) if pk.isdigit() else None
@@ -1152,7 +1165,7 @@ class SettingPage(LoginRequiredMixin, View):
     template_name = "core/settings.html"
 
     def get(self, request, form=None, email_form=None):
-        _require_gl(request)
+        _require_gl(request, "settings")
         o = m.SystemSetting.get()
         return render(request, self.template_name, {
             "title": "系统参数",
@@ -1163,7 +1176,7 @@ class SettingPage(LoginRequiredMixin, View):
         })
 
     def post(self, request):
-        _require_gl(request)
+        _require_gl(request, "settings")
         o = m.SystemSetting.get()
         action = request.POST.get("action") or "general"
         if action == "email":
@@ -1214,7 +1227,7 @@ class AuditPage(LoginRequiredMixin, View):
     template_name = "core/audit_log.html"
 
     def get(self, request):
-        _require_gl(request)
+        _require_gl(request, "audit_log")
         logs = m.AuditLog.objects.all()
         action = request.GET.get("action") or ""
         model = request.GET.get("model") or ""
@@ -1262,11 +1275,11 @@ class PermissionPage(LoginRequiredMixin, View):
     template_name = "core/permission_list.html"
 
     def get(self, request):
-        _require_gl(request)
+        _require_gl(request, "permission_list")
         return self._render(request)
 
     def post(self, request):
-        _require_gl(request)
+        _require_gl(request, "permission_list")
         from django.contrib.auth.models import User
 
         pk = request.POST.get("pk") or ""
@@ -1282,8 +1295,7 @@ class PermissionPage(LoginRequiredMixin, View):
             m.MenuPermission.objects.filter(user=u).delete()
             messages.success(request, f"已将 {u.get_username()} 恢复为按角色默认菜单权限")
             return redirect("permission_list")
-        role_menus = default_menus(u)
-        chosen = sorted({x for x in request.POST.getlist("menus") if x in role_menus})
+        chosen = sorted({x for x in request.POST.getlist("menus") if x in MENU_URL_NAMES})
         m.MenuPermission.objects.update_or_create(user=u, defaults={"menus": chosen})
         messages.success(request, f"已保存 {u.get_username()} 的菜单权限（{len(chosen)} 项）")
         return redirect("permission_list")
@@ -1328,11 +1340,9 @@ class PermissionPage(LoginRequiredMixin, View):
                         g_items.append({"name": name, "label": label, "checked": True,
                                         "disabled": True, "note": "登录即可见"})
                     else:
-                        ok_role = name in role_menus
                         g_items.append({"name": name, "label": label,
-                                        "checked": (name in eff) if ok_role else False,
-                                        "disabled": not ok_role,
-                                        "note": "" if ok_role else "当前角色不可用"})
+                                        "checked": name in eff,
+                                        "disabled": False, "note": ""})
                 groups_ui.append({"name": gname, "items": g_items})
         return render(request, self.template_name, {
             "title": "权限设置", "rows": rows, "panel": panel if target else "",
@@ -1348,6 +1358,7 @@ class CompanyAccount(LoginRequiredMixin, EditPageGuard, View):
 
     title = "公司账户"
     readonly = False
+    menu = "company_list"
 
     def get(self, request, form=None, panel=None):
         # 全口径资金流水：入账＝项目回款、手工初始余额/调整、弥补前期亏损；出账＝固定费用、
@@ -1428,7 +1439,7 @@ class CompanyAccount(LoginRequiredMixin, EditPageGuard, View):
         })
 
     def post(self, request):
-        _require_edit(request)
+        _require_edit(request, "company_list")
         form = f.CompanyEntryForm(request.POST)
         if form.is_valid():
             form.save()
