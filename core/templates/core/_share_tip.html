@@ -17,7 +17,7 @@
       {% for r in share.rows %}
       <div class="mt-2">第{{ r.stage.seq }}期（{{ r.stage.received_date|date:"Y-m-d" }}）到账 {{ r.received|amount }} → 分配基数 {{ r.received|amount }} × {{ share.factor|pct }} = <b>{{ r.base|amount }}</b></div>
       {% for p in r.parts %}
-      <div class="ps-2">{{ p.role.name }}（角色比例 {{ p.role_ratio|pct }}）：
+      <div class="ps-2">{{ p.role.name }}（到账金额的 {{ p.role_ratio|pct }}）：
         {% if r.within %}额度内基数 {{ r.within|amount }} 按角色比例归一化 → {{ p.priority|amount }}；额度外基数 {{ r.beyond|amount }} × {{ p.role_ratio|pct }} = {{ p.beyond|amount }}{% else %}角色金额 = {{ r.base|amount }} × {{ p.role_ratio|pct }} = {{ p.beyond|amount }}{% endif %}{% if p.deduct %} − 人员工资 {{ p.deduct|amount }} = 角色可分 {{ p.net|amount }}{% endif %}</div>
       <div class="ps-2">我在该角色占 {{ p.effective|pct }}{% if p.weight_total != 1 %}（我的角色内占比 {{ p.percent|pct }} ÷ 该角色已确认成员合计 {{ p.weight_total|pct }}）{% endif %} → 我分得 <b>{{ p.amount|amount }}</b>{% if not share.cap and not p.deduct %}（即 {{ share.factor|pct }} × {{ p.role_ratio|pct }} × {{ p.effective|pct }} = <b>{{ p.product|pct }}</b>）{% endif %}</div>
       {% empty %}
@@ -33,7 +33,7 @@
       {% elif share.expected %}
       <div class="mb-1"><b>② 还没有到账阶段</b>，按合同额全部回款推演预期：</div>
       {% for p in share.expected.parts %}
-      <div class="ps-2">{{ p.role.name }}（角色比例 {{ p.role_ratio|pct }}）：
+      <div class="ps-2">{{ p.role.name }}（到账金额的 {{ p.role_ratio|pct }}）：
         {% if share.expected.within_base %}额度内基数 {{ share.expected.within_base|amount }} 按角色比例归一化 → {{ p.priority|amount }}；额度外基数 {{ share.expected.beyond_base|amount }} × {{ p.role_ratio|pct }} = {{ p.beyond|amount }}{% else %}角色金额 = 分配基数 {{ share.base_amount|amount }} × {{ p.role_ratio|pct }} = {{ p.beyond|amount }}{% endif %}</div>
       <div class="ps-2">我在该角色占 {{ p.effective|pct }}{% if p.weight_total != 1 %}（我的角色内占比 {{ p.percent|pct }} ÷ 该角色已确认成员合计 {{ p.weight_total|pct }}）{% endif %} → 我分得 <b>{{ p.amount|amount }}</b>{% if not share.cap %}（即 {{ share.factor|pct }} × {{ p.role_ratio|pct }} × {{ p.effective|pct }} = <b>{{ p.product|pct }}</b>）{% endif %}</div>
       {% empty %}

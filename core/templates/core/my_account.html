@@ -258,7 +258,7 @@
           <input type="hidden" name="action" value="apply"><input type="hidden" name="project" value="{{ p.pk }}">
           <select name="role" class="form-select form-select-sm" style="width:auto" required>
             <option value="">选择角色</option>
-            {% for role in p.role_list %}<option value="{{ role.pk }}">{{ role.name }}（角色比例 {{ role.ratio|pct }}）</option>{% endfor %}
+            {% for role in p.role_list %}<option value="{{ role.pk }}">{{ role.name }}（到账金额的 {{ role.ratio|pct }}）</option>{% endfor %}
           </select>
           <input name="percent" class="form-control form-control-sm text-end" style="width:90px" placeholder="占比" value="1" required>
           <input name="note" class="form-control form-control-sm" style="width:160px" placeholder="备注（选填）">
