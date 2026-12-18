@@ -307,15 +307,16 @@
 <div class="card">
   <div class="table-responsive">
   <table class="table table-vcenter card-table">
-    <thead><tr><th>日期</th><th>类型</th><th>来源 / 说明</th><th class="num">金额</th><th class="num">余额</th></tr></thead>
+    <thead><tr><th>日期</th><th>类型</th><th>摘要</th><th class="num">进账金额</th><th class="num">提取金额</th><th class="num">账户余额</th></tr></thead>
     <tbody>
-    <tr class="total-row"><td></td><td>期初余额</td><td></td><td></td><td class="num">{{ ledger.opening|money }}</td></tr>
     {% for r in ledger.rows %}{% with e=r.entry %}
     <tr><td class="text-nowrap">{{ e.date|date:"Y-m-d" }}</td>
         <td><span class="badge {% if e.amount < 0 %}bg-orange-lt{% else %}bg-green-lt{% endif %}">{{ e.get_kind_display }}</span></td>
         <td class="text-secondary">{% if e.stage %}{{ e.stage.project.code }} 第{{ e.stage.seq }}期{% if e.role %} · {{ e.role.name }}{% endif %}{% if e.note %} · {% endif %}{% endif %}{{ e.note }}</td>
-        <td class="num">{% if e.amount > 0 %}<span class="amt-pos">+{{ e.amount|amount }}</span>{% else %}{{ e.amount|money }}{% endif %}</td><td class="num">{{ r.balance|money }}</td></tr>
-    {% endwith %}{% empty %}<tr><td colspan="5" class="empty">暂无流水</td></tr>{% endfor %}
+        <td class="num">{% if e.amount > 0 %}<span class="amt-pos">+{{ e.amount|amount }}</span>{% endif %}</td>
+        <td class="num">{% if e.amount < 0 %}{{ e.amount|absval|amount }}{% endif %}</td>
+        <td class="num">{{ r.balance|money }}</td></tr>
+    {% endwith %}{% empty %}<tr><td colspan="6" class="empty">暂无流水</td></tr>{% endfor %}
     </tbody>
   </table>
   </div>
