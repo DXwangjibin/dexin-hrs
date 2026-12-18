@@ -72,7 +72,7 @@ class MailTest(TestCase):
         html = msg.alternatives[0][0]
         self.assertIn("-9912.00", html)  # 期末余额
         self.assertIn("已预支", html)
-        self.assertTrue(msg.attachments[0][0].endswith(".xlsx"))
+        self.assertEqual(msg.attachments, [])  # 机密系统不随邮件导出 Excel 附件
         self.assertEqual(mailer.send_statements(2026, 6), [])  # 不重复发
         self.assertEqual(len(mailer.send_statements(2026, 6, force=True)), 2)
 

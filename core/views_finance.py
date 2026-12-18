@@ -1,4 +1,4 @@
-"""季度结算、月度结算、合伙人账户、报表与导出。
+"""季度结算、月度结算、合伙人账户与报表。
 
 约定同 views.py：一个菜单一个页面，录入/冲正/发送等动作都在本页内联，页面之间不跳转。
 """
@@ -15,7 +15,6 @@ from django.shortcuts import get_object_or_404, redirect, render
 from django.urls import reverse
 from django.views import View
 
-from . import excel
 from . import mailer
 from . import models as m
 from . import services as svc
@@ -144,7 +143,7 @@ class AdjustForm(forms.Form):
 class AccountPage(LoginRequiredMixin, View):
     """人员账户：总账（期初 / 当期进账 / 当期支出 / 期末）与明细账。
 
-    明细账里选一个人，页内直接看流水、录入提取、录入调整、冲正和导出，不再跳到个人账户页。
+    明细账里选一个人，页内直接看流水、录入提取、录入调整、冲正，不再跳到个人账户页。
     """
 
     def get(self, request, form=None, adjust=None):
@@ -357,8 +356,6 @@ class ProjectReport(LoginRequiredMixin, View):
     def get(self, request):
         by_stage = request.GET.get("view") == "stage"
         data = svc.projects_summary()
-        if request.GET.get("export"):
-            return excel.response(excel.projects_workbook(data, by_stage=by_stage), "项目收益分配.xlsx")
         n = len(data["people"])
         col_totals = [{k: sum((r["cells"][i][k] for r in data["rows"]), Decimal(0))
                        for k in ("contribution", "dividend_est", "total")} for i in range(n)]
@@ -382,8 +379,6 @@ class PartnerReport(LoginRequiredMixin, View):
 
     def get(self, request):
         data = svc.people_summary()
-        if request.GET.get("export"):
-            return excel.response(excel.people_workbook(data), "人员收益分配.xlsx")
         col_totals = [{k: sum((r["cells"][i][k] for r in data["rows"]), Decimal(0))
                        for k in ("contribution", "dividend_est", "total")} for i in range(len(data["projects"]))]
         # 账户实得 = 已入账贡献收益 + 季度结算后实发分红（扣过固定费用），与个人主页一致
@@ -396,11 +391,3 @@ class PartnerReport(LoginRequiredMixin, View):
                  for k in ("contribution", "dividend_est", "total", "actual_dividend", "actual")}
         return render(request, "core/report_partners.html",
                       {"title": "人员收益表", "col_totals": col_totals, "grand": grand, **data})
-
-
-class LedgerExport(LoginRequiredMixin, View):
-    def get(self, request, pk):
-        partner = get_object_or_404(m.Partner, pk=pk)
-        start = _parse_date(request.GET.get("start"))
-        end = _parse_date(request.GET.get("end"))
-        return excel.response(excel.ledger_workbook(partner, svc.ledger(partner, start, end)), f"{partner}_账户流水.xlsx")

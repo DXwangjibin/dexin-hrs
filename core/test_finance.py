@@ -1,13 +1,11 @@
 import datetime as dt
 from decimal import Decimal as D
-from io import BytesIO
 
 from django import forms
 from django.contrib.auth.models import Group, User
 from django.test import TestCase
 from django.urls import reverse
 from django.db.models import Sum
-from openpyxl import load_workbook
 
 from . import forms as f
 from . import models as m
@@ -107,21 +105,15 @@ class FinanceViewTest(TestCase):
         self.assertEqual(part["opening"], svc.balance(self.zs, dt.date(2026, 3, 31)))
         self.assertEqual(part["closing"], svc.balance(self.zs, dt.date(2026, 6, 30)))
 
-    def test_excel_exports(self):
+    def test_exports_removed(self):
+        """机密系统禁止导出：报表页忽略 export 参数（不再返回 Excel），导出路由已删除。"""
         self.client.force_login(self.viewer)
-        r = self.client.get(reverse("report_projects"), {"export": 1})
-        wb = load_workbook(BytesIO(r.content))
-        self.assertEqual(wb.sheetnames, ["项目汇总", "阶段明细"])
-        self.assertEqual(wb["项目汇总"]["A2"].value, "P001")
-        r = self.client.get(reverse("report_partners"), {"export": 1})
-        ws = load_workbook(BytesIO(r.content)).active
-        row = {ws.cell(1, c).value: ws.cell(2, c).value for c in range(1, ws.max_column + 1)}
-        self.assertEqual(row["姓名"], "张三")
-        self.assertAlmostEqual(row["P001-贡献收益"], 9000.0)
-        self.assertAlmostEqual(row["P001-分红收益(参考)"], 18000.0)
-        self.assertAlmostEqual(row["收益合计"], 37000.0)
-        r = self.client.get(reverse("ledger_export", args=[self.zs.pk]))
-        self.assertEqual(r.status_code, 200)
+        for name in ("report_projects", "report_partners"):
+            r = self.client.get(reverse(name), {"export": 1})
+            self.assertEqual(r.status_code, 200)
+            self.assertIn("text/html", r["Content-Type"])
+            self.assertNotIn("Content-Disposition", r)
+        self.assertEqual(self.client.get(f"/accounts/{self.zs.pk}/export/").status_code, 404)
 
     def test_projects_summary_totals(self):
         data = svc.projects_summary()
@@ -155,31 +147,20 @@ class FinanceViewTest(TestCase):
             self.assertEqual(row["contribution"], sum((c["contribution"] for c in row["cells"]), D("0")))
             self.assertEqual(row["total"], row["contribution"] + row["dividend_est"])
 
-    def test_people_report_page_and_export(self):
+    def test_people_report_page(self):
         self.client.force_login(self.viewer)
         r = self.client.get(reverse("report_partners"))
         self.assertEqual(r.status_code, 200)
         self.assertContains(r, "P001")
         self.assertContains(r, "张三")
-        wb = load_workbook(BytesIO(self.client.get(reverse("report_partners"), {"export": 1}).content))
-        self.assertEqual(wb.sheetnames, ["人员汇总"])
 
-    def test_project_report_stage_view_and_export(self):
+    def test_project_report_stage_view(self):
         self.client.force_login(self.viewer)
         r = self.client.get(reverse("report_projects"), {"view": "stage"})
         self.assertEqual(r.status_code, 200)
         self.assertTrue(r.context["by_stage"])
         self.assertContains(r, "第1期")
         self.assertContains(r, "全部合计")
-        r = self.client.get(reverse("report_projects"), {"view": "stage", "export": 1})
-        wb = load_workbook(BytesIO(r.content))
-        self.assertEqual(wb.sheetnames, ["项目汇总", "分阶段汇总", "阶段明细"])
-        ws = wb["分阶段汇总"]
-        self.assertEqual(ws["A2"].value, "P001")
-        self.assertEqual(ws["D2"].value, "第1期")
-        # 默认导出保持两张表
-        r = self.client.get(reverse("report_projects"), {"export": 1})
-        self.assertEqual(load_workbook(BytesIO(r.content)).sheetnames, ["项目汇总", "阶段明细"])
 
     def test_stage_view_handles_project_without_stages(self):
         Project.objects.create(code="P900", name="无阶段项目", rule=self.d["projects"][0].rule,
@@ -188,20 +169,6 @@ class FinanceViewTest(TestCase):
         r = self.client.get(reverse("report_projects"), {"view": "stage"})
         self.assertEqual(r.status_code, 200)
         self.assertContains(r, "暂无付款阶段")
-
-    def test_excel_exports_neutralise_formula_prefix(self):
-        """用户录入的文本以 = + - @ 开头时，导出的单元格里前置单引号，不能成为公式。"""
-        Project.objects.create(code="=1+1", name='=HYPERLINK("http://evil.example/x","click")',
-                               rule=self.d["projects"][0].rule, contract_amount=D("1"))
-        self.client.force_login(self.viewer)
-        for url in (reverse("report_projects"), reverse("report_partners")):
-            wb = load_workbook(BytesIO(self.client.get(url, {"export": 1}).content))
-            for ws in wb.worksheets:
-                for row in ws.iter_rows():
-                    for c in row:
-                        self.assertNotEqual(c.data_type, "f", f"{ws.title}!{c.coordinate}")
-        self.assertEqual(wb["人员汇总"]["C1"].value, "'=1+1-贡献收益")
-
 
 def _formset_data(fs):
     """按未绑定的表单集生成一份“原样提交”的数据字典，测试里再改其中个别字段。"""

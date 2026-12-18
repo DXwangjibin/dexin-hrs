@@ -12,6 +12,4 @@
   </select>
   {% endif %}
   <button class="btn btn-primary btn-sm">{% icon 'search' 16 %}查询</button>
-  {% if export %}<button class="btn btn-primary btn-sm" name="export" value="1">{% icon 'file-spreadsheet' 16 %}导出 Excel</button>{% endif %}
-  {% if export_url %}<a class="btn btn-primary btn-sm" href="{{ export_url }}?start={{ start|date:'Y-m-d' }}&end={{ end|date:'Y-m-d' }}">{% icon 'file-spreadsheet' 16 %}导出 Excel</a>{% endif %}
 </div></form>

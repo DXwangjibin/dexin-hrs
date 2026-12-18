@@ -11,7 +11,6 @@
 权限只控制菜单是否显示与能否访问对应页面，不改变上面的数据范围与编辑守卫。
 """
 from django.core.exceptions import PermissionDenied
-from django.http import HttpResponseForbidden
 from django.shortcuts import redirect
 from django.urls import resolve
 from django.urls.exceptions import Resolver404
@@ -22,7 +21,7 @@ ALL, OWN = "all", "own"
 PASSWORD_ALLOWED = {"password_change", "password_change_done", "logout", "login"}
 # 只能看自己的账号允许访问的页面：只有“我的账户”，以及它页内表单用到的动作地址
 OWN_ALLOWED = PASSWORD_ALLOWED | {
-    "my_account", "ledger_export", "assignment_decide", "project_progress",
+    "my_account", "assignment_decide", "project_progress",
 }
 
 # 菜单权限目录：固定菜单（一级分组 → [(url_name, 显示名称)]），权限只决定这些页面能否看到/访问
@@ -231,8 +230,6 @@ class AccessMiddleware:
 
                     messages.info(request, "您当前只能查看自己的账户；如需查看全部数据，请联系 GL 开通。")
                     return redirect("my_account")
-            if scope(user) == OWN and name == "ledger_export" and (not p or match.kwargs.get("pk") != p.pk):
-                return HttpResponseForbidden("只能导出自己的流水")
             # 菜单权限配置：管理员收回了本角色原本可见的菜单 → 禁止直接输入 URL 访问
             if name in MENU_URL_NAMES and name in default_menus(user) and name not in allowed_menus(user):
                 from django.contrib import messages

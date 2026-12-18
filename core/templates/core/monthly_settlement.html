@@ -152,7 +152,7 @@
         <input type="hidden" name="action" value="statements">
         <input type="hidden" name="year" value="{{ year }}"><input type="hidden" name="month" value="{{ month }}">
         <div class="modal-body">
-          <div class="alert alert-info mb-3">每月 {{ cfg.statement_day }} 号由定时任务自动发送上月对账表（含账户流水 Excel 附件），已成功发送的不会重复发。
+          <div class="alert alert-info mb-3">每月 {{ cfg.statement_day }} 号由定时任务自动发送上月对账表，已成功发送的不会重复发。
             当前 SMTP：{% if smtp.host %}<b>{{ smtp.host }}</b>（来源：{{ smtp.source }}，发件人 {{ smtp.from_email }}）{% else %}<span class="amt-neg">未配置</span>，请在左侧菜单“系统参数”中填写{% endif %}。</div>
           <div class="d-flex flex-wrap align-items-center gap-2 filter-bar mb-3">
             <span class="text-secondary">年</span><input name="mail_year" type="number" class="form-control form-control-sm" value="{{ mail_year }}" style="width:90px">

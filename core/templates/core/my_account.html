@@ -186,7 +186,7 @@
       {% endwith %}{% empty %}<tr><td colspan="4" class="empty">暂无流水</td></tr>{% endfor %}
       </tbody>
     </table>
-    <div class="report-note">完整流水和导出见“我的账户”页签。数据由系统按每期回款和季度分红自动计算。</div>
+    <div class="report-note">完整流水见“我的账户”页签。数据由系统按每期回款和季度分红自动计算。</div>
   </section>
 </article>
 </div>
@@ -297,7 +297,7 @@
 
 {# ================= 账户流水 ================= #}
 <div class="tab-pane {% if tab == 'ledger' %}active show{% endif %}" id="tab-ledger" role="tabpanel">
-{% url 'ledger_export' partner.pk as exp %}{% include "core/_period.html" with export_url=exp tab="ledger" %}
+{% include "core/_period.html" with tab="ledger" %}
 <div class="row row-cards mb-3">
   <div class="col-6 col-md-3"><div class="card card-sm"><div class="card-body"><div class="subheader">期初余额</div><div class="h3 m-0">{{ ledger.opening|money }}</div></div></div></div>
   <div class="col-6 col-md-3"><div class="card card-sm"><div class="card-body"><div class="subheader">期间入账</div><div class="h3 m-0 amt-pos">{{ ledger.in_total|amount }}</div></div></div></div>

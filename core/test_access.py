@@ -80,8 +80,8 @@ class AccessTest(TestCase):
         self.assertNotContains(r, ">GP</span>")
         self.assertNotContains(r, ">LP</span>")
         self.assertContains(r, "改密码")
-        self.assertEqual(c.get(reverse("ledger_export", args=[self.xz.pk])).status_code, 200)
-        self.assertEqual(c.get(reverse("ledger_export", args=[self.zs.pk])).status_code, 403)
+        # 机密系统禁止导出：导出路由已删除
+        self.assertEqual(c.get(f"/accounts/{self.xz.pk}/export/").status_code, 404)
         cfg = SystemSetting.get()
         cfg.staff_can_view_all = True
         cfg.save()

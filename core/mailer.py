@@ -2,14 +2,12 @@
 import calendar
 import datetime as dt
 from email.utils import make_msgid, parseaddr
-from io import BytesIO
 
 from django.conf import settings
 from django.core.mail import EmailMultiAlternatives, get_connection
 from django.template.loader import render_to_string
 from django.utils.html import strip_tags
 
-from . import excel
 from . import services as svc
 from .models import Partner, StatementLog, SystemSetting
 
@@ -111,10 +109,6 @@ def build_statement(partner: Partner, year: int, month: int) -> EmailMultiAltern
     msg = EmailMultiAlternatives(
         f"【{settings.COMPANY_NAME}】{partner} {year}年{month}月收益对账表", strip_tags(html))
     msg.attach_alternative(html, "text/html")
-    buf = BytesIO()
-    excel.ledger_workbook(partner, led).save(buf)
-    msg.attach(f"{partner}_{year}{month:02d}_账户流水.xlsx", buf.getvalue(),
-               "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet")
     return msg
 
 

@@ -70,8 +70,7 @@
 
 <div class="card">
   <div class="card-header"><h3 class="card-title">{% if selected %}{{ selected }} 的账{% else %}明细账{% endif %}</h3>
-    <div class="card-subtitle ms-2">进账是贡献收益、分红和调整，出账是社保公积金扣款和各类提取</div>
-    {% if selected %}<div class="card-actions"><a class="btn btn-sm" href="{% url 'ledger_export' selected.pk %}?start={{ start|date:'Y-m-d' }}&amp;end={{ end|date:'Y-m-d' }}">{% icon 'file-spreadsheet' 16 %}导出 Excel</a></div>{% endif %}</div>
+    <div class="card-subtitle ms-2">进账是贡献收益、分红和调整，出账是社保公积金扣款和各类提取</div></div>
   <div class="table-responsive"><table class="table table-vcenter card-table">
     <thead><tr><th>时间</th><th>类型</th><th>备注</th><th class="num">本期入</th><th class="num">本期出</th><th class="num">余额</th>{% if can_edit %}<th class="w-1 col-actions"></th>{% endif %}</tr></thead>
     <tbody>
