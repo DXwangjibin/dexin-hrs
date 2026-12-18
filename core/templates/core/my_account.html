@@ -98,7 +98,6 @@
       <div class="profile-balance">{{ balance|money }}</div>
       {% if balance < 0 %}<span class="badge bg-red-lt">已预支</span>{% endif %}
     </div>
-    <button type="button" class="btn btn-sm" onclick="window.print()" data-print-hide>打印 / 存 PDF</button>
   </header>
 
   <p class="report-lead">
@@ -162,7 +161,7 @@
       <div class="flex-fill">
         <div class="mb-1">收益占全员 <b class="fs-3">{{ year_pos.share|pct1 }}</b>，第 <b>{{ year_pos.rank }}</b> 名 / 共 {{ year_pos.count }} 人；对比人均 {% if year_pos.vs_average >= 0 %}<span class="amt-pos">+{{ year_pos.vs_average|amount }}</span>{% else %}{{ year_pos.vs_average|money }}{% endif %} 元。</div>
         <div class="small mb-2">{% include "core/_cheer.html" with p=year_pos %}</div>
-        <a href="?tab=rank" class="small" data-switch-tab="rank" data-print-hide>查看全员排行 {% icon 'chevron-right' 14 %}</a>
+        <a href="?tab=rank" class="small" data-switch-tab="rank">查看全员排行 {% icon 'chevron-right' 14 %}</a>
       </div>
     </div>
     {% endif %}
@@ -172,7 +171,7 @@
     <h2><span class="no">05</span>待办与近期流水</h2>
     {% if to_review or pending_count %}
     <div class="mb-3">
-      {% for a in to_review %}<div class="mb-1"><span class="badge bg-yellow-lt me-2">待我审批</span>{{ a.partner }} 申请加入 {{ a.project.code }}（{{ a.role.name }} {{ a.percent|pct }}）<a href="?tab=projects" data-switch-tab="projects" class="ms-2 small" data-print-hide>去处理</a></div>{% endfor %}
+      {% for a in to_review %}<div class="mb-1"><span class="badge bg-yellow-lt me-2">待我审批</span>{{ a.partner }} 申请加入 {{ a.project.code }}（{{ a.role.name }} {{ a.percent|pct }}）<a href="?tab=projects" data-switch-tab="projects" class="ms-2 small">去处理</a></div>{% endfor %}
       {% for a in my_requests %}{% if a.status == 'pending' %}<div class="mb-1"><span class="badge bg-azure-lt me-2">申请中</span>{{ a.project.code }} {{ a.project.name }}（{{ a.role.name }}）</div>{% endif %}{% endfor %}
     </div>
     {% endif %}
@@ -332,7 +331,7 @@
       <h1>我的排名 · {% if range == 'all' %}累计{% else %}{{ year }} 年{% endif %}</h1>
       <div class="report-meta">收益 = 已入账的贡献收益 + 分红收益（与账户流水一致，不含提取和扣款）{% if anonymous %}；其他成员匿名，只显示合计{% endif %}</div>
     </div>
-    <div class="btn-group" data-print-hide>
+    <div class="btn-group">
       <a class="btn btn-sm {% if range == 'year' %}btn-primary{% endif %}" href="?tab=rank">{{ year }} 年</a>
       <a class="btn btn-sm {% if range == 'all' %}btn-primary{% endif %}" href="?tab=rank&amp;range=all">累计</a>
     </div>

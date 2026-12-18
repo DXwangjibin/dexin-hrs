@@ -1,7 +1,7 @@
 {% load ui %}
 <span class="share-cell text-nowrap">
   {% if share.received %}<b class="share-ratio">{{ share.ratio|pct }}</b>{% else %}<span class="text-secondary">—</span>{% endif %}
-  <span class="share-help" role="button" tabindex="0" data-share-tip data-print-hide aria-label="查看占比推演过程">{% icon 'help-circle' 16 %}</span>
+  <span class="share-help" role="button" tabindex="0" data-share-tip aria-label="查看占比推演过程">{% icon 'help-circle' 16 %}</span>
   <template class="share-tip-body">
     <div class="share-tip">
       <div class="fw-bold mb-1">为什么是这个比例（按分成口径逐步推演）</div>

@@ -14,7 +14,7 @@
 {% firstof me.name user.get_username as display_name %}
 <div class="page">
   {# 上-左右结构：顶栏横贯全宽吸顶（左侧深色品牌区与侧栏连贯，右侧标题/操作/登录人信息） #}
-  <div class="page-header top-header d-print-none">
+  <div class="page-header top-header">
     <div class="topbar-brand">
       {% include "core/partials/logo.svg" with size=32 %}
       <span class="brand-text"><b>{{ system_name }}</b><small>{{ company_name }}</small></span>

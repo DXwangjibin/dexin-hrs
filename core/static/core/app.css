@@ -328,16 +328,6 @@ body { font-feature-settings: "tnum"; color: var(--ink); }
   .report-paper { padding: 1.1rem; }
   .figure { border-right: 0; border-bottom: 1px solid #e3e8ef; }
 }
-@media print {
-  .navbar-vertical, .topbar-brand, .page-header .btn-list, .nav-tabs-clean, .footer, .alert, [data-print-hide] { display: none !important; }
-  .page-wrapper { margin: 0 !important; }
-  .page-main { padding-inline-start: 0 !important; }
-  .top-header { position: static; box-shadow: none; }
-  .tab-pane:not(.active) { display: none !important; }
-  .report-paper { border: 0; padding: 0; }
-  body { background: #fff; }
-}
-
 /* 登录 */
 .login-bg { background: linear-gradient(135deg, #0f1f3d 0%, #1b3f9c 100%); min-height: 100vh; }
 
